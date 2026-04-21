@@ -3,7 +3,7 @@
 #include "..\build\version.iss"
 
 #define MyAppName "东方夜雀食堂修改器"
-#define MyAppPublisher "雾雨卢本伟"
+#define MyAppPublisher "宇佐煎香鱼"
 #define MyAppURL "https://github.com/lbw14514/IzakayaCheater"
 #define MyAppExeName "IzakayaCheater.exe"
 
@@ -37,7 +37,7 @@ VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoVersion={#MyAppVersion}.0
-VersionInfoCopyright=Copyright (c) 2024 usfese, 2026 雾雨卢本伟
+VersionInfoCopyright=Copyright (c) 2024 usfese, 2026 宇佐煎香鱼
 VersionInfoOriginalFileName=IzakayaCheater-Setup-{#MyAppVersion}.exe
 
 [Languages]

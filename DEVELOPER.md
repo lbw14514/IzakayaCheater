@@ -284,6 +284,6 @@ MinGW 不支持 MSVC __try
 
 ## 署名
 
-usfese 和 雾雨卢本伟
+usfese 和 宇佐煎香鱼
 
 许可证 MIT 素材与商标归原权利人 见 [LICENSE](LICENSE)
