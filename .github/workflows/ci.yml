@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 jobs:
-  save-editor-byte:
+  build-test:
     runs-on: windows-latest
     defaults:
       run:
@@ -24,21 +24,58 @@ jobs:
           msystem: UCRT64
           install: >-
             mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            p7zip
 
-      - name: Build byte test
+      # 与 release.yml 同一套 wxWidgets 下载方式 保证 CI 编的就是发布时的依赖
+      - name: Download wxWidgets
         run: |
-          g++ -std=c++17 -O2 -static -static-libgcc -static-libstdc++ -I. \
-            tests/save_editor_byte_test.cpp \
-            save_editor.cpp json_lite.cpp backup_manager.cpp \
-            -ladvapi32 -lbcrypt -lshell32 \
-            -o save_editor_byte_test.exe
-          ./save_editor_byte_test.exe tests/fixtures/source.memory
+          curl -fL -o wx.7z "https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.11/wxMSW-3.2.11_gcc1420UCRT_x64_Dev.7z"
+          curl -fL -o wxh.7z "https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.11/wxWidgets-3.2.11-headers.7z"
+          7z x wx.7z -o/c/wx -y > /dev/null
+          7z x wxh.7z -o/c/wx -y > /dev/null
+          if [ ! -d /c/wx/include ]; then
+            SRC=$(find /c/wx -maxdepth 3 -type d -name include | head -n1)
+            if [ -n "$SRC" ]; then
+              cp -r "$SRC" /c/wx/include
+            fi
+          fi
+          CORE=$(find /c/wx/lib -maxdepth 2 -name "libwxmsw32u_core.a" | head -n1)
+          LIBDIR=$(dirname "$CORE")
+          WXROOT=/c/wx
+          echo "version.h: $(ls /c/wx/include/wx/version.h)"
+          mkdir -p "$LIBDIR/mswu/wx"
+          cp /c/wx/include/wx/version.h "$LIBDIR/mswu/wx/version.h"
+          echo "WXROOT=$WXROOT" >> "$GITHUB_ENV"
+          echo "WXLIB=$LIBDIR" >> "$GITHUB_ENV"
+
+      # 自有目标的 -Wall -Wextra -Werror 与 /W4 /WX 写在 CMakeLists.txt 里
+      - name: Configure
+        run: |
+          cmake -S . -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DwxWidgets_ROOT_DIR="$(cygpath -m "$WXROOT")" \
+            -DwxWidgets_LIB_DIR="$(cygpath -m "$WXLIB")" \
+            -DwxWidgets_CONFIGURATION=mswu \
+            -DwxWidgets_USE_STATIC=ON \
+            -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
 
   web-syntax:
     runs-on: windows-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - name: Check app.js
         shell: pwsh
         run: node --check web/app.js

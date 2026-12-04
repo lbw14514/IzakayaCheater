@@ -92,6 +92,7 @@ jobs:
           cp build/IzakayaCheatCore.dll stage/
           cp build/WebView2Loader.dll stage/
           cp -r build/web stage/web
+          cp LICENSE THIRD_PARTY_NOTICES.txt stage/
           cp /ucrt64/bin/libwinpthread-1.dll stage/
           cp /ucrt64/bin/libstdc++-6.dll stage/ 2>/dev/null || true
           cp /ucrt64/bin/libgcc_s_seh-1.dll stage/ 2>/dev/null || true

@@ -14,7 +14,7 @@ add_library(minhook STATIC
     third_party/minhook/src/trampoline.c
     third_party/minhook/src/hde/hde64.c)
 
-target_include_directories(minhook PUBLIC
+target_include_directories(minhook SYSTEM PUBLIC
     ${PROJECT_SOURCE_DIR}/third_party/minhook/include)
 target_include_directories(minhook PRIVATE
     ${PROJECT_SOURCE_DIR}/third_party/minhook/src
@@ -56,11 +56,11 @@ set_target_properties(IzakayaCheatCore PROPERTIES
 if(MINGW)
     target_link_options(IzakayaCheatCore PRIVATE -static -static-libgcc -static-libstdc++)
 elseif(MSVC)
-    target_compile_options(IzakayaCheatCore PRIVATE /W4 /utf-8)
+    target_compile_options(IzakayaCheatCore PRIVATE /W4 /WX /utf-8)
 endif()
 
 if(NOT MSVC)
-    target_compile_options(IzakayaCheatCore PRIVATE -Wall -Wextra)
+    target_compile_options(IzakayaCheatCore PRIVATE -Wall -Wextra -Werror)
 endif()
 
 add_executable(IzakayaCheater
@@ -79,7 +79,9 @@ add_dependencies(IzakayaCheater IzakayaCheatCore)
 
 target_include_directories(IzakayaCheater PRIVATE
     ${PROJECT_BINARY_DIR}
-    ${PROJECT_SOURCE_DIR}
+    ${PROJECT_SOURCE_DIR})
+# 第三方头文件按系统头文件处理 它自己的警告不计入警告即错误
+target_include_directories(IzakayaCheater SYSTEM PRIVATE
     ${PROJECT_SOURCE_DIR}/third_party/webview2/include)
 
 target_link_libraries(IzakayaCheater PRIVATE ${wxWidgets_LIBRARIES} ws2_32 bcrypt advapi32)
@@ -123,24 +125,43 @@ elseif(MSVC)
 endif()
 
 if(MSVC)
-    target_compile_options(IzakayaCheater PRIVATE /W4 /utf-8)
+    target_compile_options(IzakayaCheater PRIVATE /W4 /WX /utf-8)
 else()
-    target_compile_options(IzakayaCheater PRIVATE -Wall -Wextra)
+    target_compile_options(IzakayaCheater PRIVATE -Wall -Wextra -Werror)
 endif()
 
 if(BUILD_TESTING)
-    add_executable(save_editor_byte_test
-        tests/save_editor_byte_test.cpp
+    # 被测的生产代码保持 C++11 与主程序一致
+    add_library(save_editor_testlib STATIC
         backup_manager.cpp
         json_lite.cpp
         save_editor.cpp)
+    target_include_directories(save_editor_testlib PRIVATE
+        ${PROJECT_SOURCE_DIR})
+    target_link_libraries(save_editor_testlib PUBLIC bcrypt advapi32 shell32)
+    set_target_properties(save_editor_testlib PROPERTIES
+        CXX_STANDARD 11
+        CXX_STANDARD_REQUIRED ON
+        CXX_EXTENSIONS OFF)
+
+    # 测试文件因为 <filesystem> 要 C++17 CMake 对 GCC 不认单个源文件的 CXX_STANDARD 所以拆成两个目标
+    add_executable(save_editor_byte_test
+        tests/save_editor_byte_test.cpp)
     target_include_directories(save_editor_byte_test PRIVATE
         ${PROJECT_SOURCE_DIR})
-    target_link_libraries(save_editor_byte_test PRIVATE bcrypt advapi32 shell32)
+    target_link_libraries(save_editor_byte_test PRIVATE save_editor_testlib)
     set_target_properties(save_editor_byte_test PROPERTIES
         CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON
         CXX_EXTENSIONS OFF)
+    # 自有目标一律警告即错误 测试相关的两个也不例外
+    foreach(iz_target save_editor_testlib save_editor_byte_test)
+        if(MSVC)
+            target_compile_options(${iz_target} PRIVATE /W4 /WX /utf-8)
+        else()
+            target_compile_options(${iz_target} PRIVATE -Wall -Wextra -Werror)
+        endif()
+    endforeach()
     add_test(NAME save_editor_byte
         COMMAND save_editor_byte_test "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/source.memory")
 endif()

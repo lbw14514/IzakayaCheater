@@ -1,6 +1,9 @@
+// wx 的头文件会带进 winsock2.h 而它必须排在 windows.h 前面 webview_host.h 会先把 windows.h 带进来
+#include <winsock2.h>
 #include "web_server.h"
 #include "webview_host.h"
 #include "autostart.h"
+#include "trainer_injector.h"
 #include <wx/wx.h>
 #include <wx/display.h>
 #include <wx/filename.h>
@@ -13,15 +16,14 @@
 #include <cstring>
 #include <string>
 #include <thread>
-#include <tlhelp32.h>
 #include <windows.h>
 
-static const int PREFERRED_PORT = 17845;
+static const int PREFERRED_PORT = 17845;  // 本地服务首选端口 被占用就往后再试 来源待核实
 static HANDLE g_uiMutex = NULL;
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
 #endif
-static const int HOTKEY_BASE = 2001;
+static const int HOTKEY_BASE = 2001;  // RegisterHotKey 的 id 起点 取应用自定义值避免和别人撞
 static const char* kHotkeyFeatures[] = {
     "freeze_time", "freeze_day", "freeze_night", "max_combo", "lock_patience",
     "max_mood", "instant_cook", "perfect_qte", "infinite_exp", "money_multiplier",
@@ -48,12 +50,14 @@ void EnableHighDpi()
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (!user32) return;
 
+    // 新系统用 Per-Monitor V2 老系统退回去用系统级 DPI 感知
     typedef BOOL(WINAPI * SetContextFn)(void*);
-    SetContextFn setContext = (SetContextFn)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
+    // FARPROC 直接转成别的函数指针类型 GCC 会告警 先过一道 void*
+    SetContextFn setContext = (SetContextFn)(void*)GetProcAddress(user32, "SetProcessDpiAwarenessContext");
     if (setContext && setContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)) return;
 
     typedef BOOL(WINAPI * SetAwareFn)();
-    SetAwareFn setAware = (SetAwareFn)GetProcAddress(user32, "SetProcessDPIAware");
+    SetAwareFn setAware = (SetAwareFn)(void*)GetProcAddress(user32, "SetProcessDPIAware");
     if (setAware) setAware();
 }
 
@@ -69,8 +73,8 @@ double WindowScale(HWND hwnd)
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
     if (!user32) return 1.0;
     typedef UINT(WINAPI * GetDpiForWindowFn)(HWND);
-    GetDpiForWindowFn getDpi = (GetDpiForWindowFn)GetProcAddress(user32, "GetDpiForWindow");
-    if (!getDpi) return 1.0;
+    GetDpiForWindowFn getDpi = (GetDpiForWindowFn)(void*)GetProcAddress(user32, "GetDpiForWindow");
+    if (!getDpi) return 1.0;  // Windows 10 1607 之前没有这个导出 退化成不缩放
     UINT dpi = getDpi(hwnd);
     return dpi > 0 ? dpi / 96.0 : 1.0;
 }
@@ -84,27 +88,8 @@ static wxString ExecutableDir()
 
 static bool FindGameProcess(DWORD* gamePid)
 {
-    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snapshot == INVALID_HANDLE_VALUE) return false;
-    PROCESSENTRY32W entry;
-    ZeroMemory(&entry, sizeof(entry));
-    entry.dwSize = sizeof(entry);
-    bool found = false;
-    if (Process32FirstW(snapshot, &entry))
-    {
-        do
-        {
-            if (_wcsicmp(entry.szExeFile, L"Touhou Mystia Izakaya.exe") == 0 ||
-                _wcsicmp(entry.szExeFile, L"Izakaya.exe") == 0)
-            {
-                if (gamePid) *gamePid = entry.th32ProcessID;
-                found = true;
-                break;
-            }
-        } while (Process32NextW(snapshot, &entry));
-    }
-    CloseHandle(snapshot);
-    return found;
+    // 和注入器用同一份实现 免得新增可执行名时两边漏改一处
+    return Injector_FindGame(gamePid);
 }
 
 static bool TrainerProcessRunning()
@@ -154,7 +139,7 @@ static void WatcherThread()
         {
             lastGamePid = 0;
         }
-        Sleep(2000);
+        Sleep(2000);  // 2 秒轮询一次游戏进程 够快也不费 CPU 来源 估算待测
     }
     ExitProcess(0);
 }
@@ -204,7 +189,7 @@ CheatFrame::CheatFrame(const wxString& url)
 
     if (!WebViewHost::Create((HWND)m_panel->GetHWND(), url.wc_str()))
     {
-        wxMessageBox(wxString::FromUTF8("无法加载 WebView2 界面。请确认 WebView2Loader.dll 与程序在同一目录，且系统已安装 WebView2 运行库。"),
+        wxMessageBox(wxString::FromUTF8("无法加载 WebView2 界面 请确认 WebView2Loader.dll 与程序在同一目录 且系统已安装 WebView2 运行库"),
                      wxString::FromUTF8("启动失败"), wxOK | wxICON_ERROR);
     }
 
@@ -220,7 +205,7 @@ CheatFrame::CheatFrame(const wxString& url)
     if (!failedHotkeys.IsEmpty())
     {
         CallAfter([failedHotkeys]() {
-            wxMessageBox(wxString::FromUTF8("以下全局快捷键被其他程序占用，未生效：\n") + failedHotkeys,
+            wxMessageBox(wxString::FromUTF8("以下全局快捷键被其他程序占用 未生效\n") + failedHotkeys,
                          wxString::FromUTF8("全局快捷键"), wxOK | wxICON_WARNING);
         });
     }
@@ -289,13 +274,14 @@ void CheatFrame::ApplyWindowIcon()
         return;
     }
 
+    // 资源图标取不到时改用 web/assets 里的 png 多尺寸拼一个 例如用 MSVC 构建没编资源的时候
     wxImage img;
     wxString path = ExecutableDir() + wxFileName::GetPathSeparator() + "web" + wxFileName::GetPathSeparator() +
                     "assets" + wxFileName::GetPathSeparator() + "game-icon.png";
     if (!img.LoadFile(path, wxBITMAP_TYPE_PNG)) return;
 
     wxIconBundle bundle;
-    static const int sizes[] = {16, 24, 32, 48, 64, 128, 256};
+    static const int sizes[] = {16, 24, 32, 48, 64, 128, 256};  // 覆盖 Windows 常用图标尺寸
     for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++)
     {
         wxImage scaled = img.Scale(sizes[i], sizes[i], wxIMAGE_QUALITY_HIGH);
@@ -331,7 +317,7 @@ bool MyApp::OnInit()
 
     if (!WebServer::Start(PREFERRED_PORT))
     {
-        wxMessageBox(wxString::FromUTF8("无法启动本地服务，端口可能被占用。"),
+        wxMessageBox(wxString::FromUTF8("无法启动本地服务 端口可能被占用"),
                      wxString::FromUTF8("启动失败"), wxOK | wxICON_ERROR);
         return false;
     }

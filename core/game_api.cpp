@@ -165,6 +165,7 @@ bool Game_EnsureResolved(std::string* error)
     struct State { bool ok; std::string error; State() : ok(false) {} };
     std::shared_ptr<State> state = std::make_shared<State>();
     std::string localError;
+    // 5 秒够一次全量解析 超时说明游戏主线程卡住 来源 实测
     if (!MainThread_Run([state]() { state->ok = ResolveOnMain(&state->error); }, 5000, &localError)) {
         if (error) *error = localError;
         return false;
@@ -192,6 +193,7 @@ bool Game_GetMoney(long long* out, std::string* error)
     struct State { long long value; bool done; State() : value(0), done(false) {} };
     std::shared_ptr<State> state = std::make_shared<State>();
     std::string localError;
+    // 单次读写都是几毫秒级 3 秒是给掉帧留的余量 来源 估算待测
     if (!MainThread_Run([state, ptr]() {
             state->value = ((int64_t(*)())ptr)();
             state->done = true;
@@ -273,22 +275,13 @@ bool Game_SetTimeScale(float value, std::string* error)
         if (error) *error = "游戏速度方法未解析";
         return false;
     }
-    void* ptr = Il2Cpp_MethodPointer(g_setTimeScale);
-    if (!ptr) {
-        if (error) *error = "set_timeScale 方法指针为空";
-        return false;
-    }
 
     struct State { bool done; bool ok; std::string error; State() : done(false), ok(false) {} };
     std::shared_ptr<State> state = std::make_shared<State>();
     std::string localError;
-    if (!MainThread_Run([state, ptr, value]() {
+    // 能进来说明 g_speedReady 为真 Features_Init 同一次解析里必然已拿到原始 setter 失败就直接报错
+    if (!MainThread_Run([state, value]() {
             state->ok = Features_SetBaseTimeScale(value, &state->error);
-            if (!state->ok) {
-                ((void(*)(float))ptr)(value);
-                state->error.clear();
-                state->ok = true;
-            }
             state->done = true;
         }, 3000, &localError)) {
         if (error) *error = localError;
@@ -368,6 +361,7 @@ bool Game_HoldFreeze()
     return MainThread_Run([setPtr]() {
         if (!g_frozen.load()) return;
         ((void(*)(float))setPtr)(0.0f);
+    // 2 秒 只补一次时间缩放 失败下一轮循环还会再试
     }, 2000, NULL);
 }
 
@@ -484,7 +478,7 @@ bool Game_Obtain(const std::string& category, std::string* error)
 
             state->ok = true;
             state->done = true;
-        }, 60000, &localError)) {
+        }, 60000, &localError)) {  // 获取全部道具要遍历数据库 60 秒 来源 估算待测
         if (error) *error = localError;
         return false;
     }
@@ -594,7 +588,7 @@ bool Game_SetFeature(const std::string& key, bool enabled, float value, std::str
     std::string localError;
     if (!MainThread_Run([state, key, enabled, value]() {
             state->ok = Features_Set(key, enabled, value, &state->error);
-        }, 5000, &localError)) {
+        }, 5000, &localError)) {  // 设开关要过一次完整解析 5 秒 来源 实测
         if (error) *error = localError;
         return false;
     }
@@ -624,7 +618,7 @@ void Game_DisableFeatures()
 {
     if (!g_featuresInitAttempted) return;
     std::string error;
-    MainThread_Run([]() { Features_DisableAll(); }, 3000, &error);
+    MainThread_Run([]() { Features_DisableAll(); }, 3000, &error);  // 只改内存标志 3 秒足够
 }
 
 bool Game_Special(const std::string& key, int value, int value2, const std::string& text, std::string* error)
@@ -638,7 +632,7 @@ bool Game_Special(const std::string& key, int value, int value2, const std::stri
             if (!Il2Cpp_Load(&state->error)) return;
             Il2Cpp_Attach();
             state->ok = Special_Call(key, value, value2, text, &state->error);
-        }, 60000, &localError)) {
+        }, 60000, &localError)) {  // 特殊功能会调游戏自己的方法 60 秒 来源 估算待测
         if (error) *error = localError;
         return false;
     }

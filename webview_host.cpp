@@ -23,6 +23,8 @@ class EnvCallback : public ICoreWebView2CreateCoreWebView2EnvironmentCompletedHa
 {
     public:
     EnvCallback() : m_ref(1) {}
+    // 多态类在 Release 里 delete this 没有虚析构 GCC 会告警 三个回调类同理
+    virtual ~EnvCallback() {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
@@ -57,6 +59,7 @@ class NewWindowHandler : public ICoreWebView2NewWindowRequestedEventHandler
 {
     public:
     NewWindowHandler() : m_ref(1) {}
+    virtual ~NewWindowHandler() {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
@@ -80,7 +83,7 @@ class NewWindowHandler : public ICoreWebView2NewWindowRequestedEventHandler
         return left;
     }
 
-    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2NewWindowRequestedEventArgs* args) override
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args) override
     {
         LPWSTR uri = nullptr;
         if (SUCCEEDED(args->get_Uri(&uri)) && uri)
@@ -100,6 +103,7 @@ class CtrlCallback : public ICoreWebView2CreateCoreWebView2ControllerCompletedHa
 {
     public:
     CtrlCallback() : m_ref(1) {}
+    virtual ~CtrlCallback() {}
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void** ppv) override
     {
@@ -172,7 +176,8 @@ bool WebViewHost::Create(HWND parent, const wchar_t* url)
 
     typedef HRESULT(STDAPICALLTYPE * CreateEnvFn)(PCWSTR, PCWSTR, ICoreWebView2EnvironmentOptions*,
                                                  ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*);
-    CreateEnvFn create = (CreateEnvFn)GetProcAddress(g_loader, "CreateCoreWebView2EnvironmentWithOptions");
+    // FARPROC 直接转成别的函数指针类型 GCC 会告警 先过一道 void*
+    CreateEnvFn create = (CreateEnvFn)(void*)GetProcAddress(g_loader, "CreateCoreWebView2EnvironmentWithOptions");
     if (!create) return false;
 
     std::wstring dataDir;
@@ -200,11 +205,6 @@ void WebViewHost::Resize()
         g_hasBounds = true;
         g_controller->put_Bounds(rc);
     }
-}
-
-void WebViewHost::Reload()
-{
-    if (g_webview) g_webview->Reload();
 }
 
 void WebViewHost::PostJson(const char* json)

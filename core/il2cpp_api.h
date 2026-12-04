@@ -13,9 +13,6 @@ typedef bool (*Il2CppMethodIsInstanceFn)(void*);
 typedef void* (*Il2CppClassGetFieldFromNameFn)(void*, const char*);
 typedef int (*Il2CppFieldGetOffsetFn)(void*);
 typedef void* (*Il2CppThreadAttachFn)(void*);
-typedef void* (*Il2CppObjectUnboxFn)(void*);
-typedef void (*Il2CppFieldStaticGetValueFn)(void*, void*);
-typedef void (*Il2CppFieldStaticSetValueFn)(void*, void*);
 typedef void (*Il2CppGcFn)();
 typedef void* (*Il2CppArrayNewFn)(void*, size_t);
 typedef void* (*Il2CppStringNewFn)(const char*);
@@ -33,9 +30,6 @@ struct Il2CppApi
     Il2CppClassGetFieldFromNameFn class_get_field_from_name;
     Il2CppFieldGetOffsetFn field_get_offset;
     Il2CppThreadAttachFn thread_attach;
-    Il2CppObjectUnboxFn object_unbox;
-    Il2CppFieldStaticGetValueFn field_static_get_value;
-    Il2CppFieldStaticSetValueFn field_static_set_value;
     Il2CppGcFn gc_disable;
     Il2CppGcFn gc_enable;
     Il2CppArrayNewFn array_new;
@@ -43,7 +37,6 @@ struct Il2CppApi
 };
 
 bool Il2Cpp_Load(std::string* error);
-bool Il2Cpp_Loaded();
 bool Il2Cpp_GameAssemblyLoaded();
 void Il2Cpp_Attach();
 void* Il2Cpp_Image(const char* imageName);

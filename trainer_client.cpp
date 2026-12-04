@@ -43,7 +43,7 @@ HANDLE ConnectPipe(DWORD pid, DWORD timeoutMs)
             return pipe;
         }
         DWORD err = GetLastError();
-        if (err == ERROR_PIPE_BUSY) WaitNamedPipeW(name.c_str(), 100);
+        if (err == ERROR_PIPE_BUSY) WaitNamedPipeW(name.c_str(), 100);  // 管道忙等 100 毫秒再试 来源 估算待测
         if (GetTickCount64() >= deadline) return INVALID_HANDLE_VALUE;
         Sleep(100);
     }
@@ -73,7 +73,7 @@ bool ReadLine(HANDLE pipe, std::string& reply, DWORD timeoutMs)
             return true;
         }
         if (GetTickCount64() >= deadline) return false;
-        Sleep(5);
+        Sleep(5);  // 5 毫秒轮询间隔 比 1 毫秒省 CPU 又不会明显加延迟 来源 估算待测
     }
 }
 
@@ -113,7 +113,7 @@ bool CommandLocked(const std::string& command, std::string* reply, std::string* 
         return false;
     }
     std::string line;
-    if (!ReadLine(g_pipe, line, 60000)) {
+    if (!ReadLine(g_pipe, line, 60000)) {  // 获取全部道具可能超过 60 秒边界 来源 估算待测
         if (error) *error = "读取管道超时";
         ClosePipeLocked();
         return false;
@@ -140,7 +140,7 @@ bool AttachLocked(std::string* error)
         return false;
     }
 
-    HANDLE pipe = ConnectPipe(pid, 300);
+    HANDLE pipe = ConnectPipe(pid, 300);  // 先给 300 毫秒 已经注入过时管道一般立刻就能连上
     if (pipe == INVALID_HANDLE_VALUE) {
         std::wstring dll = ExeDir() + L"\\IzakayaCheatCore.dll";
         if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -148,7 +148,7 @@ bool AttachLocked(std::string* error)
             return false;
         }
         if (!Injector_Inject(pid, dll, error)) return false;
-        pipe = ConnectPipe(pid, 5000);
+        pipe = ConnectPipe(pid, 5000);  // 注入后等 5 秒让 DLL 把管道建起来 来源 估算待测
         if (pipe == INVALID_HANDLE_VALUE) {
             if (error) *error = "注入后无法连接管道";
             return false;
@@ -253,6 +253,7 @@ bool TrainerClient_Status(TrainerStatus* out)
     int frozen = 0;
     long long money = 0;
     double speed = 1.0;
+    // 服务端 core/ipc_server.cpp 的 STATUS 固定输出这 7 个字段 对不上就是版本不匹配 直接报解析失败
     int fields = sscanf(reply.c_str(),
                         "OK game=%d resolved=%d moneyReady=%d speedReady=%d frozen=%d money=%lld timeScale=%lf",
                         &game, &resolved, &moneyReady, &speedReady, &frozen, &money, &speed);
@@ -261,25 +262,6 @@ bool TrainerClient_Status(TrainerStatus* out)
         out->moneyReady = moneyReady != 0;
         out->speedReady = speedReady != 0;
         out->frozen = frozen != 0;
-        out->money = money;
-        out->timeScale = (float)speed;
-        out->error.clear();
-    } else if (sscanf(reply.c_str(),
-                      "OK game=%d resolved=%d moneyReady=%d speedReady=%d money=%lld timeScale=%lf",
-                      &game, &resolved, &moneyReady, &speedReady, &money, &speed) == 6) {
-        out->resolved = resolved != 0;
-        out->moneyReady = moneyReady != 0;
-        out->speedReady = speedReady != 0;
-        out->frozen = false;
-        out->money = money;
-        out->timeScale = (float)speed;
-        out->error.clear();
-    } else if (sscanf(reply.c_str(), "OK game=%d resolved=%d money=%lld timeScale=%lf",
-                      &game, &resolved, &money, &speed) == 4) {
-        out->resolved = resolved != 0;
-        out->moneyReady = resolved != 0;
-        out->speedReady = resolved != 0;
-        out->frozen = false;
         out->money = money;
         out->timeScale = (float)speed;
         out->error.clear();

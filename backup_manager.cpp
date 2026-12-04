@@ -19,8 +19,8 @@ using Bytes = std::vector<unsigned char>;
 
 const char* kIndexName = "index.txt";
 const char* kBaseName = "base.bin";
-const size_t kBlockSize = 32;
-const unsigned long long kLargeLiteral = 1u << 20;
+const size_t kBlockSize = 32;  // 增量匹配的块大小 32 字节 来源待核实
+const unsigned long long kLargeLiteral = 1u << 20;  // 攒到 1MB 字面量就落一段 避免内存里堆太大
 
 struct IndexEntry
 {
@@ -55,6 +55,7 @@ std::string NowString()
 
 std::string FileTimeString(const std::string& path)
 {
+    // 取不到文件时间就退成当前时间 触发场景 文件刚被删或权限不足 备份时间和实际有偏差
     WIN32_FILE_ATTRIBUTE_DATA data;
     if (!GetFileAttributesExA(path.c_str(), GetFileExInfoStandard, &data)) return NowString();
     FILETIME local;
@@ -82,6 +83,7 @@ std::string BackupRoot()
     if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, local))) {
         return std::string(local) + "\\IzakayaCheater\\save_backups";
     }
+    // 极少见 SHGetFolderPath 失败时退一步读环境变量
     DWORD size = GetEnvironmentVariableA("LOCALAPPDATA", local, MAX_PATH);
     if (size > 0 && size < MAX_PATH) {
         return std::string(local) + "\\IzakayaCheater\\save_backups";
@@ -245,6 +247,7 @@ bool ReadU64(const Bytes& data, size_t& pos, uint64_t& value)
 
 uint64_t BlockHash(const unsigned char* data, size_t length)
 {
+    // FNV-1a 64 位 常量是标准值 不是自己编的
     uint64_t hash = 1469598103934665603ULL;
     for (size_t i = 0; i < length; i++) {
         hash ^= data[i];
@@ -315,7 +318,7 @@ bool MakeDelta(const Bytes& base, const Bytes& target, Bytes& delta, std::string
     }
     FlushLiteral(delta, literal);
     delta.push_back(0);
-    if (delta.size() > target.size() + 32 && target.size() > 0) {
+    if (delta.size() > target.size() + 32 && target.size() > 0) {  // 32 是文件头的余量 来源待核实
         // 大改动时全量文件更小
         delta.clear();
         if (error) error->clear();
@@ -327,7 +330,7 @@ bool MakeDelta(const Bytes& base, const Bytes& target, Bytes& delta, std::string
 
 bool ApplyDelta(const Bytes& base, const Bytes& delta, Bytes& target, std::string* error)
 {
-    if (delta.size() < 25 || memcmp(delta.data(), "ICD1", 4) != 0) {
+    if (delta.size() < 25 || memcmp(delta.data(), "ICD1", 4) != 0) {  // 25 是最短文件头 4 标识加 4 版本加 8 加 8 再加 1 个结束字节
         if (error) *error = "增量文件头不正确";
         return false;
     }
@@ -456,7 +459,7 @@ bool LoadIndex(const std::string& dir, BackupIndex& index, std::string* error)
                     entry.size = strtoull(parts[5].c_str(), NULL, 10);
                     entry.sha = parts[6];
                     index.entries.push_back(entry);
-                }
+                }  // 字段数不对的行直接跳过 触发场景 索引被外部工具改坏 坏行丢掉其余照常读
             }
         }
         if (lineEnd == std::string::npos) break;

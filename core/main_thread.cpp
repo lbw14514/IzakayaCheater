@@ -9,7 +9,7 @@
 
 namespace
 {
-const UINT WM_CORE_TASK = WM_APP + 0x51;
+const UINT WM_CORE_TASK = WM_APP + 0x51;  // 自定义消息 id 取 WM_APP 之后 避免和系统消息冲突
 
 struct Task
 {
@@ -125,6 +125,7 @@ bool MainThread_EnsureInstalled(std::string* error)
     ctx.any = NULL;
     EnumWindows(FindWindowProc, (LPARAM)&ctx);
 
+    // 优先 UnityWndClass 找不到时退成该进程里任意有标题的可见窗口 触发场景 游戏换了窗口类名或还在启动画面
     HWND target = ctx.unity ? ctx.unity : ctx.any;
     if (!target) {
         if (error) *error = "未找到游戏窗口 等游戏进入主界面后重试";

@@ -15,6 +15,7 @@ LONG CALLBACK GuardHandler(EXCEPTION_POINTERS* info)
 {
     if (!g_guard || !info || !info->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
     DWORD code = info->ExceptionRecord->ExceptionCode;
+    // 只拦访问违例 非法指令 除零 栈溢出与 C++ 异常 其它异常照常往上抛
     if (code == 0xC0000005 || code == 0xE06D7363 || code == 0xC000001D ||
         code == 0xC0000094 || code == 0xC00000FD) {
         jmp_buf* guard = g_guard;

@@ -1,3 +1,6 @@
+// winsock2.h 必须排在 windows.h 前面 而 save_editor.h 会先把 windows.h 带进来
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include "web_server.h"
 #include "backup_manager.h"
 #include "save_editor.h"
@@ -5,9 +8,9 @@
 #include "config.h"
 #include "autostart.h"
 
-#include <winsock2.h>
-#include <ws2tcpip.h>
 #include <windows.h>
+
+#include <wx/base64.h>
 
 #include <algorithm>
 #include <atomic>
@@ -97,28 +100,18 @@ bool WriteFileBytes(const std::string& path, const std::string& data)
 
 bool Base64Decode(const std::string& src, std::string& dst)
 {
-    static const char* kTable = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    int rev[256];
-    for (int i = 0; i < 256; i++) rev[i] = -1;
-    for (int i = 0; i < 64; i++) rev[(unsigned char)kTable[i]] = i;
     dst.clear();
-    dst.reserve(src.size() / 4 * 3 + 3);
-    int val = 0;
-    int bits = 0;
-    for (size_t i = 0; i < src.size(); i++)
-    {
-        unsigned char ch = (unsigned char)src[i];
-        if (ch == '=') break;
-        int d = rev[ch];
-        if (d < 0) continue;
-        val = (val << 6) | d;
-        bits += 6;
-        if (bits >= 8)
-        {
-            bits -= 8;
-            dst += (char)((val >> bits) & 0xFF);
-        }
+    const size_t maxOut = wxBase64DecodedSize(src.size());
+    if (maxOut == 0) return false;
+    dst.resize(maxOut);
+    // Relaxed 相当于原来手写版跳过非法字符的行为
+    const size_t written = wxBase64Decode(&dst[0], maxOut, src.data(), src.size(),
+                                          wxBase64DecodeMode_Relaxed);
+    if (written == wxCONV_FAILED) {
+        dst.clear();
+        return false;
     }
+    dst.resize(written);
     return !dst.empty();
 }
 
@@ -240,12 +233,12 @@ std::string ErrorText(int code)
         case -3: return "无法解析存档";
         case -4: return "写入失败";
         case -5: return "该存档没有激活对应 DLC";
-        case -6: return "该 Boss 无方案A事件（本体终战无法用存档触发）";
+        case -6: return "该 Boss 没有可以写入的排队事件 本体终战无法用存档触发";
         case -7: return "存档结构不支持该操作";
         case -8: return "该存档里没有好感数据";
         case -9: return "请求数据不合法";
-        case -10: return "自动备份失败，未写入存档";
-        case -11: return "编辑结果未通过 JSON 校验，已拒绝写入";
+        case -10: return "自动备份失败 未写入存档";
+        case -11: return "编辑结果未通过 JSON 校验 已拒绝写入";
         case -12: return "备份操作失败";
         default: return "错误代码: " + std::to_string(code);
     }
@@ -490,12 +483,51 @@ std::string SelfCheckJson()
     return body;
 }
 
-std::string HandleApi(const std::string& rawPath, const std::string& body)
+// 没有副作用的接口 允许 GET 其余接口都会改存档 计划任务或游戏进程 只接受 POST
+static const char* const kReadOnlyApis[] = {
+    "/api/meta", "/api/settings", "/api/saves", "/api/bosses", "/api/save",
+    "/api/backups", "/api/bonds/list", "/api/trainer/status", "/api/selfcheck"
+};
+
+static bool IsReadOnlyApi(const std::string& path)
 {
-    std::lock_guard<std::mutex> guard(g_apiLock);
+    for (size_t i = 0; i < sizeof(kReadOnlyApis) / sizeof(kReadOnlyApis[0]); i++)
+    {
+        if (path == kReadOnlyApis[i]) return true;
+    }
+    return false;
+}
+
+// obtain 的分类 key 只有这一份 与 core 里 OBTAIN 命令识别的名字一致
+static const char* const kObtainCategories[] = {
+    "badges", "clothes", "records", "fishing", "partners", "decorations",
+    "ingredients", "foods", "beverages", "cookers", "recipes", "izakayas"
+};
+
+static bool IsObtainCategory(const std::string& category)
+{
+    for (size_t i = 0; i < sizeof(kObtainCategories) / sizeof(kObtainCategories[0]); i++)
+    {
+        if (category == kObtainCategories[i]) return true;
+    }
+    return false;
+}
+
+// status 带出 HTTP 状态码 正常都是 200
+std::string HandleApi(const std::string& method, const std::string& rawPath, const std::string& body, int& status)
+{
+    status = 200;
     std::string path = rawPath;
     size_t q = path.find('?');
     if (q != std::string::npos) path = path.substr(0, q);
+
+    // 跨站的简单 GET 不带 Origin 头 光靠 Host 和 Origin 校验挡不住 所以有副作用的接口一律只认 POST
+    if (method != "POST" && !IsReadOnlyApi(path)) {
+        status = 405;
+        return "{\"ok\":false,\"code\":-405,\"msg\":\"写操作只接受 POST\"}";
+    }
+
+    std::lock_guard<std::mutex> guard(g_apiLock);
 
     if (path == "/api/meta") return MetaJson();
     if (path == "/api/settings")
@@ -669,16 +701,7 @@ std::string HandleApi(const std::string& rawPath, const std::string& body)
         if (key.compare(0, 7, "obtain:") == 0)
         {
             std::string category = key.substr(7);
-            static const char* kAllowed[] = {
-                "badges", "clothes", "records", "fishing", "partners", "decorations",
-                "ingredients", "foods", "beverages", "cookers", "recipes", "izakayas"
-            };
-            bool allowed = false;
-            for (size_t i = 0; i < sizeof(kAllowed) / sizeof(kAllowed[0]); i++)
-            {
-                if (category == kAllowed[i]) allowed = true;
-            }
-            if (!allowed) return Result(-1, "未知开关");
+            if (!IsObtainCategory(category)) return Result(-1, "未知开关");
             if (!enabled) return Result(0, "已关闭");
 
             std::string reply;
@@ -756,7 +779,7 @@ std::string HandleApi(const std::string& rawPath, const std::string& body)
     if (path == "/api/trainer/speed")
     {
         double value = GetFloatField(body, "value", -1.0);
-        if (value < 0.1 || value > 10.0) return Result(-1, "速度范围 0.1 到 10");
+        if (value < 0.1 || value > 10.0) return Result(-1, "速度范围 0.1 到 10");  // 0.1 到 10 与 core 的 ClampMultiplier 一致
         char command[64] = {0};
         _snprintf(command, sizeof(command) - 1, "SPEED SET %.4f", value);
         std::string reply;
@@ -769,16 +792,7 @@ std::string HandleApi(const std::string& rawPath, const std::string& body)
     if (path == "/api/trainer/obtain")
     {
         std::string category = GetStringField(body, "category");
-        static const char* kAllowed[] = {
-            "badges", "clothes", "records", "fishing", "partners", "decorations",
-            "ingredients", "foods", "beverages", "cookers", "recipes", "izakayas"
-        };
-        bool allowed = false;
-        for (size_t i = 0; i < sizeof(kAllowed) / sizeof(kAllowed[0]); i++)
-        {
-            if (category == kAllowed[i]) allowed = true;
-        }
-        if (!allowed) return Result(-1, "未知项目");
+        if (!IsObtainCategory(category)) return Result(-1, "未知项目");
         std::string reply;
         std::string error;
         if (!TrainerClient_Command("OBTAIN " + category, &reply, &error)) return Result(-1, error);
@@ -789,7 +803,7 @@ std::string HandleApi(const std::string& rawPath, const std::string& body)
     if (path == "/api/special")
     {
         std::string key = GetStringField(body, "key");
-        if (key.empty() || key.size() > 64) return Result(-1, "功能 key 不合法");
+        if (key.empty() || key.size() > 64) return Result(-1, "功能 key 不合法");  // 64 与 IPC 侧 sscanf 的 %63s 对齐
         for (size_t i = 0; i < key.size(); i++)
         {
             char ch = key[i];
@@ -798,7 +812,7 @@ std::string HandleApi(const std::string& rawPath, const std::string& body)
         }
 
         std::string text = GetStringField(body, "text");
-        if (text.size() > 128) return Result(-1, "文本过长");
+        if (text.size() > 128) return Result(-1, "文本过长");  // 128 来源待核实 现有文本参数都很短
         for (size_t i = 0; i < text.size(); i++)
         {
             unsigned char ch = (unsigned char)text[i];
@@ -828,14 +842,14 @@ std::string HandleApi(const std::string& rawPath, const std::string& body)
             if (!SlotPath(slot, file)) return Result(-1, "存档不存在");
             std::string backupError;
             if (!Backup_Snapshot(file.c_str(), &backupError))
-                return Result(-12, "自动快照失败，已阻止操作: " + backupError);
+                return Result(-12, "自动快照失败 已阻止操作 " + backupError);
         }
 
         int value = GetIntField(body, "value", 0);
         int value2 = GetIntField(body, "value2", 0);
         std::string command = "SPECIAL " + key + " " + std::to_string(value) + " " + std::to_string(value2);
         if (!text.empty()) command += " " + text;
-        if (command.size() > 512) return Result(-1, "命令过长");
+        if (command.size() > 512) return Result(-1, "命令过长");  // 512 是管道消息的安全余量 来源待核实
 
         std::string reply;
         std::string error;
@@ -844,7 +858,7 @@ std::string HandleApi(const std::string& rawPath, const std::string& body)
         return Result(0, "已执行");
     }
 
-    return "{\"ok\":false,\"code\":-404,\"msg\":\"unknown api\"}";
+    return "{\"ok\":false,\"code\":-404,\"msg\":\"未知接口\"}";
 }
 
 std::string ContentType(const std::string& path)
@@ -987,6 +1001,7 @@ bool RecvRequest(SOCKET c, Request& req)
     char tmp[8192];
     size_t headerEnd = std::string::npos;
     size_t contentLength = 0;
+    // 24MB 上限 背景图前端限制 12MB base64 后约 16MB 留有余量 来源 前端 app.js 的 12MB 限制
     const size_t kMax = 24u * 1024u * 1024u;
     for (;;)
     {
@@ -1043,17 +1058,19 @@ void SendAll(SOCKET c, const std::string& text)
     }
 }
 
-void SendResponse(SOCKET c, int status, const std::string& type, const std::string& body)
+// 405 响应按 RFC 7231 要带 Allow 头 写明允许的方法 所以多一个 allow 参数
+void SendResponse(SOCKET c, int status, const std::string& type, const std::string& body, const char* allow = NULL)
 {
     const char* reason = "Not Found";
     if (status == 200) reason = "OK";
     else if (status == 400) reason = "Bad Request";
     else if (status == 403) reason = "Forbidden";
-    else if (status == 413) reason = "Payload Too Large";
+    else if (status == 405) reason = "Method Not Allowed";
     else if (status == 415) reason = "Unsupported Media Type";
     std::string head = "HTTP/1.1 " + std::to_string(status) + " " + reason + "\r\n";
     head += "Content-Type: " + type + "\r\n";
     head += "Content-Length: " + std::to_string(body.size()) + "\r\n";
+    if (allow) head += std::string("Allow: ") + allow + "\r\n";
     head += "Cache-Control: no-store\r\n";
     head += "Connection: close\r\n\r\n";
     SendAll(c, head + body);
@@ -1076,8 +1093,9 @@ void HandleClient(SOCKET c)
         }
         else if (req.target.compare(0, 5, "/api/") == 0)
         {
-            std::string body = HandleApi(req.target, req.body);
-            SendResponse(c, 200, "application/json; charset=utf-8", body);
+            int status = 200;
+            std::string body = HandleApi(req.method, req.target, req.body, status);
+            SendResponse(c, status, "application/json; charset=utf-8", body, status == 405 ? "POST" : NULL);
         }
         else
         {
@@ -1115,6 +1133,7 @@ bool WebServer::Start(int preferredPort)
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
 
     g_root = ExeDir() + "\\web";
+    // 构建时 CMake 会把 web 拷到 exe 旁边 这里只兜直接跑构建目录外那层的情况
     if (GetFileAttributesA((g_root + "\\index.html").c_str()) == INVALID_FILE_ATTRIBUTES)
     {
         std::string alt = ExeDir() + "\\..\\web";
@@ -1122,7 +1141,7 @@ bool WebServer::Start(int preferredPort)
     }
     g_customBg = g_root + "\\assets\\custom.jpg";
 
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < 12; i++)  // 首选端口被占用就往后试 12 个 来源待核实
     {
         int port = preferredPort + i;
         SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);

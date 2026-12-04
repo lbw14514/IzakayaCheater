@@ -39,13 +39,10 @@ bool Il2Cpp_Load(std::string* error)
     ok = ok && LoadProc(mod, "il2cpp_class_get_field_from_name", (void**)&g_api.class_get_field_from_name, error);
     ok = ok && LoadProc(mod, "il2cpp_field_get_offset", (void**)&g_api.field_get_offset, error);
     ok = ok && LoadProc(mod, "il2cpp_thread_attach", (void**)&g_api.thread_attach, error);
-    ok = ok && LoadProc(mod, "il2cpp_object_unbox", (void**)&g_api.object_unbox, error);
-    ok = ok && LoadProc(mod, "il2cpp_field_static_get_value", (void**)&g_api.field_static_get_value, error);
-    ok = ok && LoadProc(mod, "il2cpp_field_static_set_value", (void**)&g_api.field_static_set_value, error);
     ok = ok && LoadProc(mod, "il2cpp_array_new", (void**)&g_api.array_new, error);
     ok = ok && LoadProc(mod, "il2cpp_gc_disable", (void**)&g_api.gc_disable, error);
     ok = ok && LoadProc(mod, "il2cpp_gc_enable", (void**)&g_api.gc_enable, error);
-    g_api.string_new = (Il2CppStringNewFn)GetProcAddress(mod, "il2cpp_string_new");
+    g_api.string_new = (Il2CppStringNewFn)(void*)GetProcAddress(mod, "il2cpp_string_new");
 
     if (!ok) {
         CoreLog("Il2Cpp_Load failed: %s", error ? error->c_str() : "unknown");
@@ -55,11 +52,6 @@ bool Il2Cpp_Load(std::string* error)
     g_loaded = true;
     CoreLog("Il2Cpp_Load ok");
     return true;
-}
-
-bool Il2Cpp_Loaded()
-{
-    return g_loaded;
 }
 
 bool Il2Cpp_GameAssemblyLoaded()
@@ -78,6 +70,7 @@ void* Il2Cpp_Image(const char* imageName)
 {
     if (!g_loaded || !imageName) return NULL;
 
+    // 只缓存最近一个镜像 key 是镜像名 进程内镜像地址不变所以不失效 只在游戏主线程调用没有锁
     static std::string cached_name;
     static void* cached_image = NULL;
     if (cached_image && cached_name == imageName) return cached_image;

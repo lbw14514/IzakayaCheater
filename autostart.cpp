@@ -38,7 +38,7 @@ static int RunHidden(const std::string& command)
     if (!CreateProcessA(NULL, (LPSTR)mutableCommand.c_str(), NULL, NULL, FALSE,
                         CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
         return -1;
-    WaitForSingleObject(pi.hProcess, 15000);
+    WaitForSingleObject(pi.hProcess, 15000);  // schtasks 通常 1 秒内返回 15 秒算兜底 来源 估算待测
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
@@ -85,6 +85,7 @@ bool AutoStart_Set(bool enabled, std::string* error)
         return true;
     }
 
+    // 任务可能本来就不存在 删不掉不影响结果 只清标记
     RunHidden("schtasks.exe /Delete /TN \"" + std::string(kTaskName) + "\" /F");
     if (!SetMarker(false))
     {

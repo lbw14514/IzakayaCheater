@@ -68,6 +68,8 @@ std::atomic<int> g_moveReset(0);
 std::atomic<float> g_baseTimeScale(1.0f);
 thread_local bool tl_internalTimeSet = false;
 bool g_minHookReady = false;
+// 解析失败的具体原因 只在初始化线程里写 用来记进日志 不然只剩一句 unavailable
+std::string g_resolveError;
 
 int g_offProductType = -1;
 int g_offProductAmount = -1;
@@ -147,6 +149,7 @@ bool ResolveMethod(const char* ns, const char* cls, const char* method, int argc
     return true;
 }
 
+// 字段名在不同游戏版本里叫法不一 按顺序取第一个能解析到的 具体哪个是实测的 来源待核实
 int ResolveField(const char* ns, const char* cls, std::initializer_list<const char*> names)
 {
     for (const char* name : names) {
@@ -156,6 +159,7 @@ int ResolveField(const char* ns, const char* cls, std::initializer_list<const ch
     return -1;
 }
 
+// 偏移没解析到或 self 为空时直接不读不写 触发场景 游戏版本变了字段找不到
 template <typename T>
 T ReadAt(void* base, int offset)
 {
@@ -165,6 +169,7 @@ T ReadAt(void* base, int offset)
     return value;
 }
 
+// 同上
 template <typename T>
 void WriteAt(void* base, int offset, T value)
 {
@@ -182,8 +187,8 @@ int ScaleInt(int value, float multiplier, int limit)
 
 float ClampMultiplier(float value)
 {
-    if (!(value > 0.0f)) return 2.0f;
-    if (value < 0.1f) return 0.1f;
+    if (!(value > 0.0f)) return 2.0f;   // 非法值回落到默认 2 倍 与前端默认值一致
+    if (value < 0.1f) return 0.1f;      // 0.1 到 10 的范围与 web_server 的速度校验一致
     if (value > 10.0f) return 10.0f;
     return value;
 }
@@ -207,7 +212,7 @@ void ApplyTimeScale()
 void Hook_AddFund(int amount, bool show)
 {
     if (g_on[F_MONEY_MULT].load(std::memory_order_relaxed) && amount > 0) {
-        amount = ScaleInt(amount, g_value[F_MONEY_MULT].load(std::memory_order_relaxed), 2000000000);
+        amount = ScaleInt(amount, g_value[F_MONEY_MULT].load(std::memory_order_relaxed), 2000000000);  // 上限取 int 能放下的量 避免乘完溢出
     }
     g_addFundOrig(amount, show);
 }
@@ -221,7 +226,7 @@ void Hook_SendToStorage(void* product, bool show)
         int type = ReadAt<int>(productData, g_offProductType);
         if (type == 0 || type == 1 || type == 2 || type == 3 || type == 5) {
             int amount = ReadAt<int>(productData, g_offProductAmount);
-            if (amount > 0 && amount < 99999) {
+            if (amount > 0 && amount < 99999) {  // 99999 是单个物品的数量上限 来源待核实
                 float multiplier = g_value[F_PICKUP_MULT].load(std::memory_order_relaxed);
                 WriteAt<int>(productData, g_offProductAmount, ScaleInt(amount, multiplier, 99999));
             }
@@ -238,7 +243,7 @@ int Hook_RealTimeCountDown(void* self)
                                    g_on[F_FREEZE_NIGHT].load(std::memory_order_relaxed) ? 0 : 1);
         }
         if (g_on[F_MAX_COMBO].load(std::memory_order_relaxed) && g_offCurrentCombo >= 0) {
-            if (ReadAt<int>(self, g_offCurrentCombo) < 899) {
+            if (ReadAt<int>(self, g_offCurrentCombo) < 899) {  // 原版连击到 899 就不再涨 实测
                 WriteAt<int>(self, g_offCurrentCombo, 899);
             }
         }
@@ -261,14 +266,14 @@ void Hook_SetMoodProgress(void* self, float progress)
 void Hook_UpdatePatient(void* self)
 {
     if (g_on[F_MAX_MOOD].load(std::memory_order_relaxed)) {
-        WriteAt<int>(self, g_offMood, 100);
+        WriteAt<int>(self, g_offMood, 100);  // 心情满值 100 来源待核实
     }
     g_updatePatientOrig(self);
 }
 
 float Hook_GetExtraCookSpeedMultiplier(void* self, void* cookController, void* sellable)
 {
-    if (g_on[F_INSTANT_COOK].load(std::memory_order_relaxed)) return 0.0001f;
+    if (g_on[F_INSTANT_COOK].load(std::memory_order_relaxed)) return 0.0001f;  // 逼近 0 的烹饪时长等于瞬烹 数值来源待核实
     return g_getExtraCookSpeedMultiplierOrig(self, cookController, sellable);
 }
 
@@ -284,10 +289,10 @@ void Hook_AddExp(int exp)
 {
     if (exp > 0) {
         if (g_on[F_EXP_MULT].load(std::memory_order_relaxed)) {
-            exp = ScaleInt(exp, g_value[F_EXP_MULT].load(std::memory_order_relaxed), 100000000);
+            exp = ScaleInt(exp, g_value[F_EXP_MULT].load(std::memory_order_relaxed), 100000000);  // 1 亿上限 与游戏经验量级同阶 来源待核实
         }
         if (g_infiniteArmed.exchange(false, std::memory_order_relaxed)) {
-            exp = 9999999;
+            exp = 9999999;  // 实测存档里经验涨到 9,999,999 见 docs/verification
         }
     }
     g_addExpOrig(exp);
@@ -295,7 +300,7 @@ void Hook_AddExp(int exp)
 
 void Hook_WarpActions(int delta, void* callback)
 {
-    if (g_on[F_FREEZE_DAY].load(std::memory_order_relaxed) && delta < 5) delta = 0;
+    if (g_on[F_FREEZE_DAY].load(std::memory_order_relaxed) && delta < 5) delta = 0;  // 小于 5 的是日常流逝 与原版行为一致 见 docs/verification
     g_warpActionsOrig(delta, callback);
 }
 
@@ -361,7 +366,8 @@ bool CreateHook(const char* name, void* target, void* detour, void** original)
 void MarkReady(FeatureId id, bool ready)
 {
     g_installed[id].store(ready, std::memory_order_relaxed);
-    if (!ready) CoreLog("feature %s unavailable", KeyOf(id));
+    if (!ready) CoreLog("feature %s unavailable: %s", KeyOf(id),
+                        g_resolveError.empty() ? "未解析到" : g_resolveError.c_str());
 }
 
 void InitState()
@@ -440,7 +446,7 @@ bool Features_Init(std::string* error)
             g_offProductType, g_offProductAmount, g_offShouldTimeFlow, g_offCurrentCombo,
             g_offMood, g_offNoteStatus, g_offMoveMultiplier, g_offDayCharacter, g_offWorkCharacter);
 
-    std::string resolveError;
+    std::string& resolveError = g_resolveError;
     void* addFundPtr = NULL;
     if (ResolveMethod("GameData.RunTime.Common", "RunTimePlayerData", "AddFund", 2, true,
                       NULL, &addFundPtr, &resolveError) &&

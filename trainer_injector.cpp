@@ -65,7 +65,7 @@ bool Injector_Inject(DWORD pid, const std::wstring& dllPath, std::string* error)
     }
 
     HANDLE thread = CreateRemoteThread(process, NULL, 0,
-                                       (LPTHREAD_START_ROUTINE)loadLibrary,
+                                       (LPTHREAD_START_ROUTINE)(void*)loadLibrary,
                                        remote, 0, NULL);
     if (!thread) {
         if (error) *error = "CreateRemoteThread 失败 错误码 " + std::to_string(GetLastError());
@@ -74,7 +74,7 @@ bool Injector_Inject(DWORD pid, const std::wstring& dllPath, std::string* error)
         return false;
     }
 
-    DWORD wait = WaitForSingleObject(thread, 10000);
+    DWORD wait = WaitForSingleObject(thread, 10000);  // LoadLibraryW 正常毫秒级 10 秒算兜底 来源 估算待测
     bool ok = false;
     if (wait == WAIT_OBJECT_0) {
         DWORD exitCode = 0;

@@ -1,16 +1,22 @@
+// BCryptHash 只在 _WIN32_WINNT 10 及以上的头文件里声明 MSYS2 的 mingw64 默认给的是 7 这里按项目支持的 Windows 10 声明
+#define _WIN32_WINNT 0x0A00
 #include "save_editor.h"
 #include <windows.h>
 #include <bcrypt.h>
+#include <shlobj.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 namespace fs = std::filesystem;
 
-// Expected MD5 values are the v0.6.2 byte baseline.
+// 夹具本身的 md5 对不上说明行尾被转换了 后面的基线全部无意义
+static const char* kFixtureMd5 = "d3a12d4ad7b26bc690c4f502e72707f8";
+
 static std::string Md5File(const std::string& path)
 {
     std::ifstream in(path, std::ios::binary);
@@ -34,13 +40,109 @@ static std::string Md5File(const std::string& path)
     return out;
 }
 
-static bool Check(const std::string& path, const std::string& name, const char* expected)
+static fs::path g_temp;
+static fs::path g_fixture;
+
+// 每个用例都从夹具重新拷贝一份 前面的用例不会影响后面
+static std::string FreshSave()
+{
+    std::error_code ec;
+    fs::remove_all(g_temp, ec);
+    fs::create_directories(g_temp, ec);
+    fs::path work = g_temp / "working.memory";
+    fs::copy_file(g_fixture, work, fs::copy_options::overwrite_existing, ec);
+    if (ec) throw std::runtime_error("copy fixture failed: " + ec.message());
+    return work.string();
+}
+
+// 写入会走真实的自动备份 备份目录按存档文件名存放 所以测试结束要清掉 working.memory 这一份
+static void RemoveTestBackups()
+{
+    char local[MAX_PATH] = {0};
+    if (FAILED(SHGetFolderPathA(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, local))) return;
+    std::error_code ec;
+    fs::remove_all(std::string(local) + "\\IzakayaCheater\\save_backups\\working.memory", ec);
+}
+
+struct TempDir
+{
+    ~TempDir()
+    {
+        std::error_code ec;
+        fs::remove_all(g_temp, ec);
+        RemoveTestBackups();
+    }
+};
+
+static bool Check(const std::string& name, const std::string& path, int ret, int expectedRet, const char* expectedMd5)
 {
     std::string actual = Md5File(path);
-    bool ok = actual == expected;
+    bool ok = actual == expectedMd5 && ret == expectedRet;
     std::cout << name << " " << actual << (ok ? " OK" : " FAIL") << "\n";
     return ok;
 }
+
+static int SetFund123456(const char* path)
+{
+    return SaveEditor_SetFund(path, 123456);
+}
+
+// 列出的前三个角色写成等级 5
+static int SetFirstThreeBondsToLevel5(const char* path)
+{
+    int ids[256] = {0};
+    int levels[256] = {0};
+    int count = SaveEditor_ListBonds(path, ids, levels, 256);
+    return SaveEditor_SetBondLevels(path, ids, count >= 3 ? 3 : count, 5);
+}
+
+// 加两次 第二次的返回值才拿来比
+static int AddInvitationsTwice(const char* path)
+{
+    SaveEditor_AddInvitations(path);
+    return SaveEditor_AddInvitations(path);
+}
+
+struct Case
+{
+    const char* name;
+    int expectedRet;
+    const char* expectedMd5;
+    int (*run)(const char* path);
+};
+
+// 期望值是 v0.6.3 代码在 LF 夹具上手写进来的字面量 不许拿被测代码重算
+static const Case kCases[] = {
+    {"set_fund", 0, "eae037d35acf63c66e1726209efcb4c8", SetFund123456},
+    {"unlock_all_maps", 13, "75e03cf20438bec32227e79a46bcb3a2", SaveEditor_UnlockAllMaps},
+    {"max_all_bonds", 18, "0e97a05fc9f9a3f589086d297cdd5457", SaveEditor_MaxAllBonds},
+    {"set_bond_levels", 3, "b74152cf243ed00816c0ca504685851c", SetFirstThreeBondsToLevel5},
+    // 夹具里 DLC2 DLC3 的 specialSkinSelection 是空对象 这两条只验不动字节
+    {"dlc2_bonds", 0, "d3a12d4ad7b26bc690c4f502e72707f8", SaveEditor_SetDLC2Bonds},
+    {"dlc3_bonds", 0, "d3a12d4ad7b26bc690c4f502e72707f8", SaveEditor_SetDLC3Bonds},
+    {"add_invitations", 0, "0d954157188a9d62b21d8bede4fc2da3", SaveEditor_AddInvitations},
+    {"add_invitations_twice", 0, "1b1e71f9e6004febd0d050011273faf5", AddInvitationsTwice},
+    {"trigger_festival", 0, "b782da57196490c3731cd031673b4fa2", SaveEditor_TriggerFestival},
+};
+
+// bossId 0 与幽幽子的决战 1 饕餮挑战赛 2 怪诞料理挑战赛 3 博丽大祭 4 芙兰朵露挑战赛 5 瑞灵
+static const char* kQueueBossMd5[6] = {
+    "f2260e5e10144e21aa389acf76155d51",
+    "209e44671af53d39bd934b0fbbdbd9fc",
+    "45e0e0a8f48577905235fa856403dcaf",
+    "116e3e3b5835d48213bf7940c560b591",
+    "ae67b712888e03e1018458e9cc3c6028",
+    "0ab6f0f8d9dea58e8a9dc86d91576b39"
+};
+
+static const char* kClearBossMd5[6] = {
+    "fcc8a5e87b81d5cb0ad0d2aa4eeaabd7",
+    "5af5539e367d682440e7f31c5b976b14",
+    "8cd8586f0199b0028be490f56fe64abb",
+    "bfa514980cb1c34e86aa2835a888f313",
+    "e2b4ddeb62dcaf1a185e28f451e3c948",
+    "a7f8131a3c613cb63a22f0c73f700097"
+};
 
 int main(int argc, char** argv)
 {
@@ -49,98 +151,54 @@ int main(int argc, char** argv)
         std::cerr << "usage: save_editor_byte_test <fixture.memory>\n";
         return 2;
     }
+    g_fixture = argv[1];
+    g_temp = fs::temp_directory_path() / ("izakaya-byte-" + std::to_string(GetCurrentProcessId()));
+    TempDir cleanup;
 
-    fs::path temp = fs::temp_directory_path() / ("izakaya-byte-" + std::to_string(GetCurrentProcessId()));
-    std::error_code ec;
-    fs::remove_all(temp, ec);
-    fs::create_directories(temp, ec);
-    fs::path work = temp / "working.memory";
-    fs::copy_file(argv[1], work, fs::copy_options::overwrite_existing, ec);
-    if (ec)
+    bool ok = true;
+    int total = 0;
+    try
     {
-        std::cerr << "copy fixture failed: " << ec.message() << "\n";
+        std::string fixtureActual = Md5File(FreshSave());
+        if (fixtureActual != kFixtureMd5)
+        {
+            std::cerr << "fixture md5 " << fixtureActual << " != " << kFixtureMd5
+                      << " 行尾可能被转换 见 .gitattributes\n";
+            return 2;
+        }
+
+        for (const Case& c : kCases)
+        {
+            std::string path = FreshSave();
+            ok &= Check(c.name, path, c.run(path.c_str()), c.expectedRet, c.expectedMd5);
+            total++;
+        }
+        for (int boss = 0; boss < 6; boss++)
+        {
+            std::string path = FreshSave();
+            std::string name = "queue_boss_" + std::to_string(boss);
+            ok &= Check(name, path, SaveEditor_QueueBossEvents(path.c_str(), boss), 0, kQueueBossMd5[boss]);
+            total++;
+        }
+        for (int boss = 0; boss < 6; boss++)
+        {
+            std::string path = FreshSave();
+            std::string name = "clear_boss_" + std::to_string(boss);
+            ok &= Check(name, path, SaveEditor_SetBossCleared(path.c_str(), boss), 0, kClearBossMd5[boss]);
+            total++;
+        }
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << e.what() << "\n";
         return 2;
     }
 
-    std::string path = work.string();
-    bool ok = true;
-    int ids[256] = {0};
-    int levels[256] = {0};
-    int ret = 0;
-
-    ret = SaveEditor_SetFund(path.c_str(), 123456);
-    std::cout << "01_fund=" << ret << "\n";
-    ok &= Check(path, "01_fund", "ce22de01f79ddaaf6459ddbc53815949");
-
-    ret = SaveEditor_UnlockAllMaps(path.c_str());
-    std::cout << "02_maps=" << ret << "\n";
-    ok &= Check(path, "02_maps", "8562a2c6598ba100c3df6c6e1e3529a9");
-
-    ret = SaveEditor_MaxAllBonds(path.c_str());
-    std::cout << "03_maxbonds=" << ret << "\n";
-    ok &= Check(path, "03_maxbonds", "ce0f606bc197873fbdfdfa7a46a20a67");
-
-    int bondCount = SaveEditor_ListBonds(path.c_str(), ids, levels, 256);
-    ret = SaveEditor_SetBondLevels(path.c_str(), ids, bondCount >= 3 ? 3 : bondCount, 5);
-    std::cout << "04_bondlevels=" << ret << "\n";
-    ok &= Check(path, "04_bondlevels", "ce0f606bc197873fbdfdfa7a46a20a67");
-
-    ret = SaveEditor_SetDLC2Bonds(path.c_str());
-    std::cout << "05_dlc2bonds=" << ret << "\n";
-    ok &= Check(path, "05_dlc2bonds", "ce0f606bc197873fbdfdfa7a46a20a67");
-
-    ret = SaveEditor_SetDLC3Bonds(path.c_str());
-    std::cout << "06_dlc3bonds=" << ret << "\n";
-    ok &= Check(path, "06_dlc3bonds", "ce0f606bc197873fbdfdfa7a46a20a67");
-
-    ret = SaveEditor_AddInvitations(path.c_str());
-    std::cout << "07_invite=" << ret << "\n";
-    ok &= Check(path, "07_invite", "d02460836896f3f83f8092c15310123e");
-
-    ret = SaveEditor_AddInvitations(path.c_str());
-    std::cout << "08_invite2=" << ret << "\n";
-    ok &= Check(path, "08_invite2", "f28367e0ad210daba8df4312a6cf5256");
-
-    static const char* queueHashes[6] = {
-        "0733660aaca679e825be345e2dcaacdd",
-        "c307158953d652f9f4cfb64eea970994",
-        "9e032c4e05525cf28bbecfcdd8af01e0",
-        "9f1f0ae47cf7de255bd919f68d352eb2",
-        "ef3db56a283d3c4c2ef0a2326521a60e",
-        "57fd79932ac06e1fce3a962913bf4116"
-    };
-    for (int i = 0; i < 6; i++)
-    {
-        ret = SaveEditor_QueueBossEvents(path.c_str(), i);
-        std::cout << "queue" << i << "=" << ret << "\n";
-        ok &= Check(path, "queue" + std::to_string(i), queueHashes[i]);
-    }
-
-    static const char* clearHashes[6] = {
-        "0700982513ccbaaeb51ef26350e4d43b",
-        "ae0b8332e73a4944a4f02aca4fde86f5",
-        "2814ee1302afecba8c25d07dca4a162a",
-        "c0294cd58c4175666d9123b7845b5605",
-        "c682ea887b89ce09da85b66f7ffeb063",
-        "e010e61e13a9c344647bd5877da2c847"
-    };
-    for (int i = 0; i < 6; i++)
-    {
-        ret = SaveEditor_SetBossCleared(path.c_str(), i);
-        std::cout << "clear" << i << "=" << ret << "\n";
-        ok &= Check(path, "clear" + std::to_string(i), clearHashes[i]);
-    }
-
-    ret = SaveEditor_TriggerFestival(path.c_str());
-    std::cout << "21_festival=" << ret << "\n";
-    ok &= Check(path, "21_festival", "a5912dcff81ee2057a226088ab8aa9e1");
-
-    fs::remove_all(temp, ec);
     if (!ok)
     {
         std::cerr << "byte consistency failed\n";
         return 1;
     }
-    std::cout << "21/21 byte consistency OK\n";
+    std::cout << total << "/" << total << " byte consistency OK\n";
     return 0;
 }

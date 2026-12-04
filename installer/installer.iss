@@ -1,6 +1,6 @@
 #define MyAppName "东方夜雀食堂修改器"
 #define MyAppVersion "0.6.3"
-#define MyAppPublisher "lbw14514"
+#define MyAppPublisher "雾雨卢本伟"
 #define MyAppURL "https://github.com/lbw14514/IzakayaCheater"
 #define MyAppExeName "IzakayaCheater.exe"
 
@@ -34,14 +34,14 @@ VersionInfoDescription={#MyAppName} 安装程序
 VersionInfoProductName={#MyAppName}
 VersionInfoProductVersion={#MyAppVersion}
 VersionInfoVersion={#MyAppVersion}.0
-VersionInfoCopyright=MIT License
+VersionInfoCopyright=Copyright (c) 2024 usfese, 2026 雾雨卢本伟
 VersionInfoOriginalFileName=IzakayaCheater-Setup-{#MyAppVersion}.exe
 
 [Languages]
 Name: "chinese"; MessagesFile: "ChineseSimplified.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："; Flags: checkedonce
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务"; Flags: checkedonce
 
 [Files]
 Source: "..\build\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -53,6 +53,8 @@ Source: "..\build\libwinpthread-1.dll"; DestDir: "{app}"; Flags: ignoreversion s
 Source: "..\build\wxbase32u_gcc1420UCRT_x64.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\build\wxmsw32u_core_gcc1420UCRT_x64.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\build\web\*"; DestDir: "{app}\web"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD_PARTY_NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"

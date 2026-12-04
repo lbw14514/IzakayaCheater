@@ -255,16 +255,6 @@ void Ipc_Start()
     g_thread.detach();
 }
 
-void Ipc_Stop()
-{
-    g_running = false;
-}
-
-bool Ipc_IsRunning()
-{
-    return g_running;
-}
-
 bool Ipc_ClientGone(int timeoutMs)
 {
     if (g_client.load()) return false;

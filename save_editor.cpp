@@ -5,29 +5,24 @@
 #include <string.h>
 #include <string>
 #include <limits.h>
-#include <shlobj.h>
 
-static const int INV_IDS[] = {2014, 2015, 2016, 2017, 2018, 2019};
+static const int INV_IDS[] = {2014, 2015, 2016, 2017, 2018, 2019};  // 邀请函物品 ID 见 DEVELOPER.md 核心数据
 static const int INV_COUNT = 6;
-static const char* SAVE_SUBDIR = "BetaV9";
-// DLC2/DLC3 bond entries: id ranges and the exp value written per DLC.
+static const char* SAVE_SUBDIR = "BetaV9";  // 游戏当前存档子目录 见 DEVELOPER.md 与 README
+// 各 DLC 的羁绊角色 ID 段与写入的经验值 见 DEVELOPER.md 角色 ID 段
 static const int DLC2_BOND_IDS[] = {2000, 2001, 2002, 2003, 2004, 2005};
 static const int DLC3_BOND_IDS[] = {3000, 3001, 3002, 3003, 3004, 3005};
 static const int BOND_ID_COUNT = 6;
-static const char* DLC2_BOND_EXP_VALUE = "9999";
-static const char* DLC3_BOND_EXP_VALUE = "400";
-static const char* BOND_LVL_VALUE = "5";
+static const char* DLC2_BOND_EXP_VALUE = "9999";  // 满好感经验 见 DEVELOPER.md
+static const char* DLC3_BOND_EXP_VALUE = "400";   // DLC3 写 400 即可解锁祭典 见 DEVELOPER.md 方案B DLC3
+static const char* BOND_LVL_VALUE = "5";          // 等级上限就是 5 见 DEVELOPER.md
 static const char BOND_EXP_KEY[] = "\"CurrentBondExp\": ";
 static const char BOND_LVL_KEY[] = "\"CurrentBondLevel\": ";
-// Values used by the "max all bonds" action (level 5 is the game's cap).
-static const char* BOND_MAX_EXP_VALUE = "9999";
-// Extra bytes past the file size when loading a save for in-place edits;
-// must cover every insertion performed on the buffer.
+static const char* BOND_MAX_EXP_VALUE = "9999";   // 满好感经验 见 DEVELOPER.md
+// 读入后多留的容量 原地插入最多加几百字节 16K 是保守值 来源待核实
 static const long FILE_SLACK = 16384;
 
-// daySceneMapStatusData holds one map-id -> unlocked flag per scene block: the
-// core maps live in dayScenePartial, every DLC in its own dayScenePartialDLC
-// entry. Unlocking a map is just flipping these flags to true.
+// 地图解锁状态按场景分块存 本体地图在 dayScenePartial 各 DLC 在自己的 dayScenePartialDLC
 static const char* CORE_MAP_IDS[] = {
     "BeastForest", "HakureiShrine", "HumanVillage",
     "BambooForest", "ScarletMansion", "Hakugyokurou"
@@ -54,10 +49,9 @@ static const MapGroupDef MAP_GROUPS[] = {
     {"DLC5", DLC5_MAP_IDS, 2}
 };
 static const int MAP_GROUP_COUNT = (int)(sizeof(MAP_GROUPS) / sizeof(MAP_GROUPS[0]));
-static const int MAP_TOTAL_COUNT = CORE_MAP_COUNT + 11;
+static const int MAP_TOTAL_COUNT = CORE_MAP_COUNT + 11;  // 本体 6 张加 DLC 11 张 见 DEVELOPER.md 地图解锁
 
-// Returns the pointer just past the closing brace of the JSON object starting
-// at brace (or the NUL terminator when the object is unbalanced).
+// 从 brace 开始的对象结束位置 不平衡时返回结尾的 NUL
 static char* FindObjectEnd(char* brace)
 {
     int depth = 1;
@@ -70,7 +64,7 @@ static char* FindObjectEnd(char* brace)
     return p;
 }
 
-// Same as FindObjectEnd for a JSON array starting at bracket.
+// 同上 这次是数组
 static char* FindArrayEnd(char* bracket)
 {
     int depth = 1;
@@ -83,9 +77,8 @@ static char* FindArrayEnd(char* bracket)
     return p;
 }
 
-// Loads the whole file into a NUL-terminated buffer with FILE_SLACK bytes of
-// room for in-place edits. On failure returns NULL and sets *outLen to the
-// error code (-1 open, -2 alloc or short read).
+// 整份读进带 NUL 结尾的缓冲区 多留 FILE_SLACK 给原地插入
+// 失败返回 NULL 并把 *outLen 设成错误码 -1 打不开 -2 分配或读不全 -3 不是合法 JSON
 static char* LoadFileForEdit(const char* path, long* outLen, bool validate = true)
 {
     *outLen = -1;
@@ -121,6 +114,7 @@ static char* LoadFileForEdit(const char* path, long* outLen, bool validate = tru
     return buf;
 }
 
+// 先校验再备份 然后写临时文件再原子替换 任何一步失败都不动原文件
 static int SaveEditedFile(const char* path, const char* buf, long len)
 {
     bool valid = false;
@@ -150,9 +144,7 @@ static int SaveEditedFile(const char* path, const char* buf, long len)
     return 0;
 }
 
-// Overwrites the (optionally negative) decimal number starting at v with
-// digits, shifting the rest of the buffer as needed. Returns the byte shift
-// applied to the text following the number.
+// 从 v 开始覆盖数字 位数变了就挪动后面的内容 返回后续文本被移动的字节数
 static long OverwriteNumber(char* v, const char* digits)
 {
     char* ve = v;
@@ -167,9 +159,7 @@ static long OverwriteNumber(char* v, const char* digits)
     return newLen - oldLen;
 }
 
-// Replaces CurrentBondExp/CurrentBondLevel of the bond entry spanning
-// [entry, *entryEnd). *entryEnd is kept valid across the shifts. Returns the
-// total byte shift applied to the text after the entry.
+// 改写 [entry, *entryEnd) 这条羁绊记录的经验与等级 返回后续文本被移动的字节数
 static long SetBondEntryNumbers(char* entry, char** entryEnd, const char* expValue)
 {
     long shift = 0;
@@ -186,9 +176,7 @@ static long SetBondEntryNumbers(char* entry, char** entryEnd, const char* expVal
     return shift;
 }
 
-// Sets the bond exp/level of every id in ids within the JSON object spanning
-// [brace, *end). *end is adjusted in place because replacements shift the
-// buffer contents. Returns the total shift applied to the whole buffer.
+// 把 ids 里每个角色的羁绊改到指定经验 缓冲区会挪动所以 *end 同步跟着走
 static long SetBondEntries(char* brace, char** end, const int* ids, int count, const char* expValue)
 {
     long shift = 0;
@@ -207,8 +195,7 @@ static long SetBondEntries(char* brace, char** end, const int* ids, int count, c
     return shift;
 }
 
-// Inserts text at pos, growing *len; refuses when it would exceed cap bytes.
-// Returns true on success.
+// 在 pos 插入文本 超容量返回 false 由调用方把失败带出去
 static bool InsertAt(char* buf, long cap, long* len, long pos, const char* text)
 {
     long text_len = (long)strlen(text);
@@ -219,14 +206,16 @@ static bool InsertAt(char* buf, long cap, long* len, long pos, const char* text)
     return true;
 }
 
-static void ReplaceRange(char* buf, long cap, long* len, long pos, long oldLen, const char* text)
+// 等长替换 变长时挪动后面内容 容量不够时返回 false 由调用方带出失败
+static bool ReplaceRange(char* buf, long cap, long* len, long pos, long oldLen, const char* text)
 {
     long newLen = (long)strlen(text);
     long shift = newLen - oldLen;
-    if (*len + shift + 1 > cap) return;
+    if (*len + shift + 1 > cap) return false;
     memmove(buf + pos + newLen, buf + pos + oldLen, *len - (pos + oldLen) + 1);
     memcpy(buf + pos, text, newLen);
     *len += shift;
+    return true;
 }
 
 static char* SkipBackWs(char* p, char* stop)
@@ -240,7 +229,7 @@ static bool IsEmptyObject(char* openBrace)
     return SkipBackWs(FindObjectEnd(openBrace) - 1, openBrace) <= openBrace + 1;
 }
 
-// First occurrence of needle that starts before end, or NULL.
+// 先找到以 end 为界之前的第一次出现 没有返回 NULL
 static char* FindBefore(char* start, char* end, const char* needle)
 {
     char* hit = strstr(start, needle);
@@ -248,7 +237,7 @@ static char* FindBefore(char* start, char* end, const char* needle)
     return hit;
 }
 
-// Finds "\"key\":" anywhere in the buffer (the game writes "key": value).
+// 按 "key": 找位置 不认转义 游戏写存档就是这个格式
 static char* FindKeyColon(char* buf, const char* key)
 {
     char pattern[160];
@@ -256,7 +245,7 @@ static char* FindKeyColon(char* buf, const char* key)
     return strstr(buf, pattern);
 }
 
-// Object value of key inside the object starting at objOpen.
+// objOpen 这个对象里 key 对应的子对象
 static char* FindChildObject(char* objOpen, const char* key)
 {
     char* objEnd = FindObjectEnd(objOpen);
@@ -269,7 +258,7 @@ static char* FindChildObject(char* objOpen, const char* key)
     return o;
 }
 
-// Array value of key inside the object starting at objOpen.
+// objOpen 这个对象里 key 对应的数组
 static char* FindChildArray(char* objOpen, const char* key)
 {
     char* objEnd = FindObjectEnd(objOpen);
@@ -282,8 +271,7 @@ static char* FindChildArray(char* objOpen, const char* key)
     return a;
 }
 
-// Appends value to the array at bracket unless it is already there. The caller
-// must re-resolve bracket after every call because the buffer shifts.
+// 往数组里追加一个字符串 已经有了就不动 插入会挪缓冲区 所以每次都要重新拿 bracket
 static bool AppendArrayValue(char* buf, long cap, long* len, char* bracket, const char* value)
 {
     if (*bracket != '[') return false;
@@ -298,7 +286,7 @@ static bool AppendArrayValue(char* buf, long cap, long* len, char* bracket, cons
     return InsertAt(buf, cap, len, at - buf, text);
 }
 
-// Adds values to the key of an object, creating the array when it is missing.
+// 把 values 合并进 key 对应的数组 数组不存在就按 values 建一个
 static bool EnsureArrayValues(char* buf, long cap, long* len, char* objOpen, const char* key, const char* const* values, int count)
 {
     if (!FindChildArray(objOpen, key)) {
@@ -326,8 +314,7 @@ static bool EnsureArrayValues(char* buf, long cap, long* len, char* objOpen, con
     return true;
 }
 
-// Creates the DLC section of schedulerPartialDLC / schedulerPartial when the
-// save predates that DLC, so unrelated player progress stays untouched.
+// 存档比该 DLC 早时补出 schedulerPartialDLC 里对应的骨架 不动其它进度
 static char* EnsureDlcBlock(char* buf, long cap, long* len, const char* dlcKey)
 {
     const char* rootKey = dlcKey ? "schedulerPartialDLC" : "schedulerPartial";
@@ -525,8 +512,7 @@ static const bool SWITCH_VALUES[] = {
 
 static const int SWITCH_KEY_COUNT = (int)(sizeof(SWITCH_KEYS) / sizeof(SWITCH_KEYS[0]));
 
-// Sets "key": value inside the object starting at objOpen, creating the key
-// when it is missing.
+// 在 objOpen 对象里设置 key 的布尔值 没有这个键就新建
 static bool SetChildBool(char* buf, long cap, long* len, char* objOpen, const char* key, bool value)
 {
     if (!objOpen) return false;
@@ -541,8 +527,7 @@ static bool SetChildBool(char* buf, long cap, long* len, char* objOpen, const ch
         while (*v == ' ' && v < objEnd) v++;
         bool current = (strncmp(v, "true", 4) == 0);
         if (current == value) return true;
-        ReplaceRange(buf, cap, len, v - buf, current ? 4 : 5, value ? "true" : "false");
-        return true;
+        return ReplaceRange(buf, cap, len, v - buf, current ? 4 : 5, value ? "true" : "false");
     }
     char* at = SkipBackWs(objEnd - 1, objOpen);
     char text[192];
@@ -556,7 +541,7 @@ static bool SetTrackedSwitch(char* buf, long cap, long* len, char* tsKey, const 
     return SetChildBool(buf, cap, len, strchr(tsKey, '{'), key, value);
 }
 
-// Number of ids already set to true inside the object at objOpen.
+// trackedSwitch 对象里已有多少项已经是 true
 static int CountChildBoolTrue(char* objOpen, const char* const* ids, int count)
 {
     if (!objOpen) return 0;
@@ -577,8 +562,7 @@ static int CountChildBoolTrue(char* objOpen, const char* const* ids, int count)
     return found;
 }
 
-// Object value of key inside the object at parentOpen, created empty when the
-// save predates it.
+// parentOpen 里 key 的子对象 没有就补一个空对象
 static char* EnsureChildBlock(char* buf, long cap, long* len, char* parentOpen, const char* key)
 {
     char* existing = FindChildObject(parentOpen, key);
@@ -591,8 +575,7 @@ static char* EnsureChildBlock(char* buf, long cap, long* len, char* parentOpen, 
     return FindChildObject(parentOpen, key);
 }
 
-// daySceneMapStatusData object of the block at blockOpen, built with every map
-// of the group unlocked when the block does not carry one yet.
+// blockOpen 里的 daySceneMapStatusData 没有就按 ids 建一份全解锁的
 static char* EnsureMapStatusObject(char* buf, long cap, long* len, char* blockOpen, const char* const* ids, int count)
 {
     char* obj = FindChildObject(blockOpen, "daySceneMapStatusData");
@@ -616,8 +599,7 @@ static char* EnsureMapStatusObject(char* buf, long cap, long* len, char* blockOp
     return FindChildObject(blockOpen, "daySceneMapStatusData");
 }
 
-// Unlocks every map of ids inside the block at blockOpen. Returns the number of
-// entries the caller has to write, or -1 when the structure cannot be edited.
+// 解锁 blockOpen 里 ids 这些地图 返回要计入的条数 结构改不了返回 -1
 static int UnlockMapGroup(char* buf, long cap, long* len, char* blockOpen, const char* const* ids, int count)
 {
     if (!EnsureMapStatusObject(buf, cap, len, blockOpen, ids, count)) return -1;
@@ -644,8 +626,7 @@ int SaveEditor_UnlockAllMaps(const char* path)
         return -1;
     }
 
-    // Activation entries come first: inserting into allActivatedDLC shifts the
-    // rest of the buffer, so every later pointer is resolved afterwards.
+    // DLC 激活项要最先写 插入会让后面所有指针失效 所以每步都重新定位
     for (int g = 0; g < MAP_GROUP_COUNT && ok; g++) {
         if (!EnsureDlcActivated(buf, cap, &len, MAP_GROUPS[g].dlcKey)) ok = false;
     }
@@ -710,9 +691,8 @@ int SaveEditor_GetMapCount(void)
     return MAP_TOTAL_COUNT;
 }
 
-// Every character bond lives in <album root>.specialSkinSelection[id].
-// CurrentBondExp / CurrentBondLevel; maxing them out is just rewriting those
-// two numbers, so nothing else in the save is touched.
+// 角色羁绊都存在 album 下的 specialSkinSelection[角色ID] 的
+// CurrentBondExp CurrentBondLevel 里 满好感只改这两个数字 其它字节不动
 int SaveEditor_MaxAllBonds(const char* path)
 {
     long len = 0;
@@ -1012,8 +992,7 @@ int SaveEditor_SetBossCleared(const char* path, int bossId)
 
     free(buf);
 
-    // 博丽大祭 needs the whole festival state, not just the result events, so
-    // the old festival bundle is applied on top for that battle.
+    // 博丽大祭需要整套祭典状态 只写结果事件不够 所以这场再叠一次旧的祭典写入
     if (ret >= 0 && def.festival) {
         int festivalRet = SaveEditor_TriggerFestival(path);
         if (festivalRet != 0) ret = festivalRet;
@@ -1047,13 +1026,13 @@ int SaveEditor_AddInvitations(const char* path)
 
     long insert_pos = items_close - buf;
     for (int i = 0; i < INV_COUNT; i++) {
-        // Whitespace must be skipped too: an empty items object may be written
-        // as "{ }" instead of "{}".
+        // 空 items 可能写成 "{ }" 不是 "{}" 所以要连空白一起回退
         char* at = SkipBackWs(buf + insert_pos, brace);
         int has_comma = (at > brace + 1);
         char entry[32];
         _snprintf(entry, sizeof(entry), "%s\n    \"%d\": 1", has_comma ? "," : "", INV_IDS[i]);
-        if (!InsertAt(buf, cap, &len, insert_pos, entry)) break;
+        // 容量不够时直接报错 不再只写进去一部分还当成功
+        if (!InsertAt(buf, cap, &len, insert_pos, entry)) { free(buf); return -2; }
         insert_pos += (long)strlen(entry);
     }
 
@@ -1074,16 +1053,29 @@ int SaveEditor_GetSaveFolder(char* folder, DWORD size)
             return 0;
     }
 
+    // 当前账号的目录下没有存档时才走到这里 比如用另一个管理员账号运行修改器
+    // 到用户目录根下的其它账号里找 根目录取 %SystemDrive%\Users 系统盘不是 C 也能找到
+    char systemDrive[MAX_PATH] = {0};
+    DWORD driveLen = GetEnvironmentVariableA("SystemDrive", systemDrive, sizeof(systemDrive));
+    if (driveLen == 0 || driveLen >= sizeof(systemDrive)) {
+        folder[0] = '\0';
+        return -1;
+    }
+    char usersRoot[MAX_PATH] = {0};
+    _snprintf(usersRoot, sizeof(usersRoot), "%s\\Users", systemDrive);
+
+    char pattern[MAX_PATH] = {0};
+    _snprintf(pattern, sizeof(pattern), "%s\\*", usersRoot);
     WIN32_FIND_DATAA users;
-    HANDLE hUsers = FindFirstFileA("C:\\Users\\*", &users);
+    HANDLE hUsers = FindFirstFileA(pattern, &users);
     if (hUsers != INVALID_HANDLE_VALUE) {
         do {
             if (users.cFileName[0] == '.') continue;
             if (!(users.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
             char candidate[MAX_PATH] = {0};
             _snprintf(candidate, sizeof(candidate),
-                      "C:\\Users\\%s\\AppData\\LocalLow\\Epicomic\\Touhou Mystia Izakaya\\Memory\\Save\\%s",
-                      users.cFileName, SAVE_SUBDIR);
+                      "%s\\%s\\AppData\\LocalLow\\Epicomic\\Touhou Mystia Izakaya\\Memory\\Save\\%s",
+                      usersRoot, users.cFileName, SAVE_SUBDIR);
             if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
                 _snprintf(folder, size, "%s", candidate);
                 FindClose(hUsers);
@@ -1093,15 +1085,9 @@ int SaveEditor_GetSaveFolder(char* folder, DWORD size)
         FindClose(hUsers);
     }
 
-    if (userProfile[0]) {
-        _snprintf(folder, size, "%s\\AppData\\LocalLow\\Epicomic\\Touhou Mystia Izakaya\\Memory\\Save\\%s",
-                  userProfile, SAVE_SUBDIR);
-    } else {
-        _snprintf(folder, size,
-                  "C:\\Users\\Public\\AppData\\LocalLow\\Epicomic\\Touhou Mystia Izakaya\\Memory\\Save\\%s",
-                  SAVE_SUBDIR);
-    }
-    return 0;
+    // 哪里都没有存档目录就返回错误 输出清空 不把一个不存在的路径当成功返回
+    folder[0] = '\0';
+    return -1;
 }
 
 int SaveEditor_ScanSaves(int* slots, int* count, int maxCount)
@@ -1140,9 +1126,7 @@ int SaveEditor_AddInvitationsToSlot(int slot)
     return ret;
 }
 
-// Shares the DLC3 bond-writing logic with SaveEditor_TriggerFestival; when
-// fromAlbum is true the DLC3 object is looked up under "albumPartialDLC",
-// otherwise directly in the document root.
+// 与 SaveEditor_TriggerFestival 共用同一段写羁绊逻辑
 static int SetDLC2BondsImpl(const char* path)
 {
     long len = 0;
@@ -1246,19 +1230,19 @@ int SaveEditor_TriggerFestival(const char* path)
                 char section[8192];
                 _snprintf(section, sizeof(section),
                     "%s\n  \"DLC3\": {\n    \"dlcSaveDate\": 0,\n    \"scheduledEvents\": {},\n    \"scheduledNews\": {},\n    \"scheduledNewsReplaceContents\": {},\n    \"allTrackingMissions\": {\n      \"0\": [{\n        \"missionLabel\": \"DLC3_Main_Part4_KizunaProgress_Mission\",\n        \"conditionFinishStates\": [true, true, true, true, true, true],\n        \"conditionData\": [[],[],[],[],[],[]]\n      }]\n    },\n    \"finishedEvents\": [\n      \"DLC3_Main_Part4_Mission_Finished_Event\"\n    ],\n    \"finishedMissions\": [\n      \"DLC3_Main_Part4_KizunaProgress_Mission\",\n      \"DLC3_Main_Part8_HakureiFestivalChallenge_GuidedMission\"\n    ]\n  }", comma);
-                InsertAt(buf, cap, &len, pos, section);
+                if (!InsertAt(buf, cap, &len, pos, section)) { free(buf); return -2; }
             } else {
                 char* dlc3_brace = strchr(dlc3, '{');
                 if (dlc3_brace) {
                     char* dlc3_end = FindObjectEnd(dlc3_brace);
-                    // Find or create allTrackingMissions
+                    // allTrackingMissions 没有就补 有就更新任务条件
                     char* atm = strstr(dlc3, "\"allTrackingMissions\"");
                     if (!atm || atm >= dlc3_end) {
                         long pos = (dlc3_end - 1) - buf;
                         const char* sec = ",\n    \"allTrackingMissions\": {\n      \"0\": [{\n        \"missionLabel\": \"DLC3_Main_Part4_KizunaProgress_Mission\",\n        \"conditionFinishStates\": [true, true, true, true, true, true],\n        \"conditionData\": [[],[],[],[],[],[]]\n      }]\n    }";
-                        InsertAt(buf, cap, &len, pos, sec);
+                        if (!InsertAt(buf, cap, &len, pos, sec)) { free(buf); return -2; }
                     } else {
-                        // Update conditionFinishStates
+                        // 任务在就把 6 个完成条件全置 true
                         char* mission = strstr(atm, "\"DLC3_Main_Part4_KizunaProgress_Mission\"");
                         if (mission) {
                             char* cfs = strstr(mission, "\"conditionFinishStates\"");
@@ -1270,15 +1254,14 @@ int SaveEditor_TriggerFestival(const char* path)
                                     long old_len = arr_end - arr;
                                     long new_len = (long)strlen(na);
                                     long shift = new_len - old_len;
-                                    if (len + shift + 1 <= cap) {
-                                        memmove(arr + new_len, arr_end, strlen(arr_end) + 1);
-                                        memcpy(arr, na, new_len);
-                                        len += shift;
-                                    }
+                                    if (len + shift + 1 > cap) { free(buf); return -2; }
+                                    memmove(arr + new_len, arr_end, strlen(arr_end) + 1);
+                                    memcpy(arr, na, new_len);
+                                    len += shift;
                                 }
                             }
                         } else {
-                            // Add mission entry to atm
+                            // 任务不在就往 allTrackingMissions 里补一条
                             char* atm_brace = strchr(atm, '{');
                             char* atm_end = NULL;
                             if (atm_brace) {
@@ -1289,12 +1272,12 @@ int SaveEditor_TriggerFestival(const char* path)
                                 const char* comma = (*(atm_brace + 1) == '}') ? "" : ",";
                                 char entry[512];
                                 _snprintf(entry, sizeof(entry), "%s\n      \"0\": [{\n        \"missionLabel\": \"DLC3_Main_Part4_KizunaProgress_Mission\",\n        \"conditionFinishStates\": [true, true, true, true, true, true],\n        \"conditionData\": [[],[],[],[],[],[]]\n      }]", comma);
-                                InsertAt(buf, cap, &len, pos, entry);
+                                if (!InsertAt(buf, cap, &len, pos, entry)) { free(buf); return -2; }
                             }
                         }
                     }
 
-                    // Update finishedEvents - find if already has DLC3_Main_Part4_Mission_Finished_Event
+                    // finishedEvents 里没有这条结果事件才补
                     char* fe = strstr(dlc3, "\"finishedEvents\"");
                     if (fe) {
                         char* event_check = strstr(fe, "\"DLC3_Main_Part4_Mission_Finished_Event\"");
@@ -1306,12 +1289,12 @@ int SaveEditor_TriggerFestival(const char* path)
                                 const char* comma = (fb && *(fb + 1) == ']') ? "" : ",";
                                 char entry[128];
                                 _snprintf(entry, sizeof(entry), "%s\n      \"DLC3_Main_Part4_Mission_Finished_Event\"", comma);
-                                InsertAt(buf, cap, &len, pos, entry);
+                                if (!InsertAt(buf, cap, &len, pos, entry)) { free(buf); return -2; }
                             }
                         }
                     }
 
-                    // Update finishedMissions
+                    // finishedMissions 缺哪个补哪个
                     char* fin = strstr(dlc3, "\"finishedMissions\"");
                     if (fin) {
                         const char* needed_missions[] = {
@@ -1329,7 +1312,7 @@ int SaveEditor_TriggerFestival(const char* path)
                                     const char* comma = (fb && *(fb + 1) == ']') ? "" : ",";
                                     char entry[128];
                                     _snprintf(entry, sizeof(entry), "%s\n      \"%s\"", comma, needed_missions[i]);
-                                    InsertAt(buf, cap, &len, pos, entry);
+                                    if (!InsertAt(buf, cap, &len, pos, entry)) { free(buf); return -2; }
                                 }
                             }
                         }
@@ -1344,14 +1327,6 @@ int SaveEditor_TriggerFestival(const char* path)
     return ret;
 }
 
-int SaveEditor_TriggerFestivalSlot(int slot)
-{
-    char path[MAX_PATH];
-    int ret = SaveEditor_GetPath(slot, path, sizeof(path));
-    if (ret) return ret;
-    return SaveEditor_TriggerFestival(path);
-}
-
 int SaveEditor_SetFund(const char* path, int value)
 {
     long len = 0;
@@ -1363,7 +1338,7 @@ int SaveEditor_SetFund(const char* path, int value)
     char* playerOpen = strchr(player, '{');
     if (!playerOpen) { free(buf); return -3; }
     char* playerEnd = FindObjectEnd(playerOpen);
-    // Scoped to playerPartial: a bare "fund" may also match an unrelated key.
+    // 只在 playerPartial 里找 别的字段也可能叫 fund
     char* fund = FindBefore(playerOpen, playerEnd, "\"fund\"");
     if (!fund) { free(buf); return -3; }
     char* colon = strchr(fund, ':');

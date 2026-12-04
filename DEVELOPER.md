@@ -10,10 +10,22 @@ webview_host.cpp    WebView2 环境 控制器 尺寸同步 DPI
 web_server.cpp      本地 HTTP 服务 只监听 127.0.0.1
 save_editor.cpp     存档读写 地图 好感 Boss 全部逻辑
 web/                界面 index.html style.css app.js assets
-third_party/        WebView2 头文件和加载器
+third_party/        WebView2 头文件和加载器 minhook 源码
 installer/          Inno Setup 安装包脚本
-.github/workflows/  Release 打包
+.github/workflows/  ci.yml 编译与测试 release.yml 打包发布
 ```
+
+## 第三方组件
+
+| 名称 | 版本 | 来源 | 许可证 |
+|---|---|---|---|
+| MinHook | 未记录 | 源码在 `third_party/minhook` 仓库内没有记录拉取地址 作者见 AUTHORS.txt | BSD 2-Clause 见 `third_party/minhook/LICENSE.txt` |
+| WebView2 | 1.0.4191.47 | Microsoft.Web.WebView2 NuGet 包 见同目录 nuspec | BSD 风格 见 `third_party/webview2/LICENSE.txt` 与 NOTICE.txt |
+| Inno Setup 简体翻译 | 未记录 | `installer/ChineseSimplified.isl` 文件头记录的维护者 | 未记录 |
+| 角色名数据 | 未记录 | `web/character_names.json` 里记的 AkiAuri/MystiaSaveInventoryEditor 与 THBWiki 萌娘百科 | 未记录 |
+| 图片素材 | 未记录 | `web/assets` 与 `app.ico` 仓库内没有记录出处 | 未记录 著作权归原权利人 |
+
+发布包会带上 LICENSE 与 THIRD_PARTY_NOTICES.txt 后者收录了 MinHook 与 WebView2 的许可原文
 
 ## 从源码构建
 
@@ -111,6 +123,8 @@ allActivatedDLC: ["CORE" "DLC1" "DLC2" "DLC3" "DLC4" "DLC5"]
 ## 强开 Boss 战
 
 ### 方案 A 排队事件 已停用
+
+现状 后端实现还在 前端入口已移除 实测无效 见下面的原因
 
 写 `schedulerPartialDLC.<DLC>.scheduledEvents` 键是日期
 

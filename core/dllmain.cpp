@@ -19,8 +19,8 @@ static DWORD WINAPI CoreThread(LPVOID)
     std::thread([]() {
         bool cleaned = false;
         for (;;) {
-            Sleep(1000);
-            if (Ipc_ClientGone(10000)) {
+            Sleep(1000);  // 1 秒检查一次客户端还在不在 顺便补一次时间缩放
+            if (Ipc_ClientGone(10000)) {  // 断开超过 10 秒才判定修改器已退出 避免正常重连被误清
                 if (!cleaned) {
                     Game_FreezeTime(false, NULL);
                     Game_DisableFeatures();
