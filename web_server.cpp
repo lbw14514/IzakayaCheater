@@ -7,6 +7,9 @@
 #include "trainer_client.h"
 #include "config.h"
 #include "autostart.h"
+#include "util.h"
+#include "core/feature_keys.h"
+#include "core/obtain_categories.h"
 
 #include <windows.h>
 
@@ -33,16 +36,6 @@ std::thread g_acceptThread;
 int g_port = 0;
 std::string g_root;
 std::string g_customBg;
-
-std::string ExeDir()
-{
-    char buf[MAX_PATH] = {0};
-    DWORD n = GetModuleFileNameA(NULL, buf, MAX_PATH);
-    if (n == 0) return ".";
-    std::string p(buf, n);
-    size_t pos = p.find_last_of("\\/");
-    return pos == std::string::npos ? std::string(".") : p.substr(0, pos);
-}
 
 std::string JsonEscape(const std::string& s)
 {
@@ -72,30 +65,6 @@ std::string JsonEscape(const std::string& s)
         }
     }
     return out;
-}
-
-bool ReadFileBytes(const std::string& path, std::string& out)
-{
-    FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return false;
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (len < 0) { fclose(f); return false; }
-    out.resize((size_t)len);
-    size_t got = len > 0 ? fread(&out[0], 1, (size_t)len, f) : 0;
-    fclose(f);
-    if (got != (size_t)len) { out.clear(); return false; }
-    return true;
-}
-
-bool WriteFileBytes(const std::string& path, const std::string& data)
-{
-    FILE* f = fopen(path.c_str(), "wb");
-    if (!f) return false;
-    size_t n = data.empty() ? 0 : fwrite(data.data(), 1, data.size(), f);
-    fclose(f);
-    return n == data.size();
 }
 
 bool Base64Decode(const std::string& src, std::string& dst)
@@ -297,7 +266,7 @@ int ReadSlotFund(int slot)
     std::string path;
     if (!SlotPath(slot, path)) return -1;
     std::string buf;
-    if (!ReadFileBytes(path, buf)) return -1;
+    if (Util_ReadFileBytes(path, buf) != UTIL_READ_OK) return -1;
     size_t p = buf.find("\"fund\"");
     if (p == std::string::npos) return -1;
     p = buf.find(':', p);
@@ -424,7 +393,7 @@ bool IsElevated()
 std::string SelfCheckJson()
 {
     std::vector<std::string> lines;
-    std::string exeDir = ExeDir();
+    std::string exeDir = Util_ExeDir();
     lines.push_back("程序目录 " + exeDir);
     lines.push_back(std::string("核心 DLL ") +
         (GetFileAttributesA((exeDir + "\\IzakayaCheatCore.dll").c_str()) != INVALID_FILE_ATTRIBUTES ? "已找到" : "缺失"));
@@ -438,9 +407,8 @@ std::string SelfCheckJson()
         (GetFileAttributesA((g_root + "\\style.css").c_str()) != INVALID_FILE_ATTRIBUTES ? "已找到" : "缺失"));
     lines.push_back(std::string("角色映射 ") +
         (GetFileAttributesA((g_root + "\\character_names.json").c_str()) != INVALID_FILE_ATTRIBUTES ? "已找到" : "缺失"));
-    char module[MAX_PATH] = {0};
-    GetModuleFileNameA(NULL, module, MAX_PATH);
-    lines.push_back(std::string("主程序 ") + (module[0] ? module : "未知"));
+    std::string module = Util_ExePath();
+    lines.push_back(std::string("主程序 ") + (module.empty() ? "未知" : module));
     lines.push_back(std::string("版本 ") + VERSION + " / 存档 " + SUPPORTED_VERSION);
     lines.push_back("地图数量 " + std::to_string(SaveEditor_GetMapCount()));
     lines.push_back("Boss 数量 " + std::to_string(SaveEditor_GetBossCount()));
@@ -498,10 +466,11 @@ static bool IsReadOnlyApi(const std::string& path)
     return false;
 }
 
-// obtain 的分类 key 只有这一份 与 core 里 OBTAIN 命令识别的名字一致
+// obtain 的分类 key 唯一来源 core/obtain_categories.h
 static const char* const kObtainCategories[] = {
-    "badges", "clothes", "records", "fishing", "partners", "decorations",
-    "ingredients", "foods", "beverages", "cookers", "recipes", "izakayas"
+#define IZ_OBTAIN_KEY(key, getAll, inRange, hasBool, debugImpl) #key,
+    IZ_OBTAIN_LIST(IZ_OBTAIN_KEY)
+#undef IZ_OBTAIN_KEY
 };
 
 static bool IsObtainCategory(const std::string& category)
@@ -581,7 +550,7 @@ std::string HandleApi(const std::string& method, const std::string& rawPath, con
         std::string bytes;
         if (!Base64Decode(data.substr(comma + 1), bytes)) return Result(-9);
         CreateDirectoryA((g_root + "\\assets").c_str(), NULL);
-        if (!WriteFileBytes(g_customBg, bytes)) return Result(-4);
+        if (Util_WriteFileBytes(g_customBg, bytes.data(), bytes.size()) != UTIL_WRITE_OK) return Result(-4);
         return Result(0, "背景已更新");
     }
 
@@ -721,10 +690,11 @@ std::string HandleApi(const std::string& method, const std::string& rawPath, con
             return Result(0, enabled ? "已暂停" : "已恢复");
         }
 
+        // 特性名唯一来源 core/feature_keys.h 暂停时间在上一段单独处理
         static const char* kRuntimeFeatures[] = {
-            "freeze_day", "freeze_night", "max_combo", "lock_patience", "max_mood",
-            "instant_cook", "perfect_qte", "infinite_exp", "money_multiplier",
-            "pickup_multiplier", "exp_multiplier", "move_speed_multiplier", "game_speed"
+#define IZ_FEATURE_KEY(key, id, hasValue, defaultValue) #key,
+            IZ_FEATURE_LIST(IZ_FEATURE_KEY)
+#undef IZ_FEATURE_KEY
         };
         bool runtimeAllowed = false;
         for (size_t i = 0; i < sizeof(kRuntimeFeatures) / sizeof(kRuntimeFeatures[0]); i++)
@@ -897,7 +867,7 @@ bool ServeStatic(const std::string& rawPath, std::string& body, std::string& typ
     if (rel.find("..") != std::string::npos) return false;
     std::string file = g_root;
     for (size_t i = 0; i < rel.size(); i++) file += (rel[i] == '/' ? '\\' : rel[i]);
-    if (!ReadFileBytes(file, body)) return false;
+    if (Util_ReadFileBytes(file, body) != UTIL_READ_OK) return false;
     type = ContentType(rel);
     return true;
 }
@@ -1132,11 +1102,11 @@ bool WebServer::Start(int preferredPort)
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
 
-    g_root = ExeDir() + "\\web";
+    g_root = Util_ExeDir() + "\\web";
     // 构建时 CMake 会把 web 拷到 exe 旁边 这里只兜直接跑构建目录外那层的情况
     if (GetFileAttributesA((g_root + "\\index.html").c_str()) == INVALID_FILE_ATTRIBUTES)
     {
-        std::string alt = ExeDir() + "\\..\\web";
+        std::string alt = Util_ExeDir() + "\\..\\web";
         if (GetFileAttributesA((alt + "\\index.html").c_str()) != INVALID_FILE_ATTRIBUTES) g_root = alt;
     }
     g_customBg = g_root + "\\assets\\custom.jpg";

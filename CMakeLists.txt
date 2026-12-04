@@ -3,7 +3,12 @@ project(IzakayaCheater VERSION 0.6.3 LANGUAGES C CXX RC)
 
 include(CTest)
 
-configure_file(config.h.in config.h)
+# 版本号唯一来源是上面的 project VERSION 下面的资源版本 清单版本 安装器版本都由这里生成
+configure_file(config.h.in config.h @ONLY)
+configure_file(app.manifest.in ${PROJECT_BINARY_DIR}/app.manifest @ONLY)
+configure_file(resource.rc.in ${PROJECT_BINARY_DIR}/resource.rc @ONLY)
+# installer/installer.iss 通过 #include "..\build\version.iss" 取版本
+configure_file(installer/version.iss.in ${PROJECT_BINARY_DIR}/version.iss @ONLY)
 
 find_package(wxWidgets 3.2 REQUIRED COMPONENTS core base)
 include(${wxWidgets_USE_FILE})
@@ -64,7 +69,7 @@ if(NOT MSVC)
 endif()
 
 add_executable(IzakayaCheater
-    resource.rc
+    ${PROJECT_BINARY_DIR}/resource.rc
     autostart.cpp
     backup_manager.cpp
     json_lite.cpp
@@ -72,6 +77,7 @@ add_executable(IzakayaCheater
     save_editor.cpp
     trainer_client.cpp
     trainer_injector.cpp
+    util.cpp
     web_server.cpp
     webview_host.cpp)
 
@@ -135,7 +141,8 @@ if(BUILD_TESTING)
     add_library(save_editor_testlib STATIC
         backup_manager.cpp
         json_lite.cpp
-        save_editor.cpp)
+        save_editor.cpp
+        util.cpp)
     target_include_directories(save_editor_testlib PRIVATE
         ${PROJECT_SOURCE_DIR})
     target_link_libraries(save_editor_testlib PUBLIC bcrypt advapi32 shell32)

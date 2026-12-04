@@ -1,5 +1,6 @@
 #include "backup_manager.h"
 #include "json_lite.h"
+#include "util.h"
 
 #include <windows.h>
 #include <bcrypt.h>
@@ -111,47 +112,26 @@ unsigned long long FileSize(const std::string& path)
 
 bool ReadAll(const std::string& path, Bytes& out, std::string* error)
 {
-    FILE* file = fopen(path.c_str(), "rb");
-    if (!file) {
-        if (error) *error = "无法读取 " + path;
+    std::string text;
+    UtilReadStatus status = Util_ReadFileBytes(path, text);
+    if (status != UTIL_READ_OK) {
+        if (error) *error = (status == UTIL_READ_SHORT ? "读取不完整 " : "无法读取 ") + path;
         return false;
     }
-    if (fseek(file, 0, SEEK_END) != 0) {
-        fclose(file);
-        if (error) *error = "无法读取 " + path;
-        return false;
-    }
-    long length = ftell(file);
-    if (length < 0) {
-        fclose(file);
-        if (error) *error = "无法读取 " + path;
-        return false;
-    }
-    if (fseek(file, 0, SEEK_SET) != 0) {
-        fclose(file);
-        if (error) *error = "无法读取 " + path;
-        return false;
-    }
-    out.resize((size_t)length);
-    size_t read = length > 0 ? fread(out.data(), 1, (size_t)length, file) : 0;
-    fclose(file);
-    if (read != (size_t)length) {
-        if (error) *error = "读取不完整 " + path;
-        return false;
-    }
+    out.resize(text.size());
+    if (!text.empty()) memcpy(out.data(), text.data(), text.size());
     return true;
 }
 
 bool WriteAll(const std::string& path, const Bytes& data, std::string* error)
 {
-    FILE* file = fopen(path.c_str(), "wb");
-    if (!file) {
-        if (error) *error = "无法写入 " + path;
-        return false;
-    }
-    size_t written = data.empty() ? 0 : fwrite(data.data(), 1, data.size(), file);
-    int closed = fclose(file);
-    if (written != data.size() || closed != 0) {
+    const char* bytes = data.empty() ? "" : (const char*)data.data();
+    UtilWriteStatus status = Util_WriteFileBytes(path, bytes, data.size());
+    if (status != UTIL_WRITE_OK) {
+        if (status == UTIL_WRITE_OPEN_FAILED) {
+            if (error) *error = "无法写入 " + path;
+            return false;
+        }
         DeleteFileA(path.c_str());
         if (error) *error = "写入失败 " + path;
         return false;
@@ -161,11 +141,15 @@ bool WriteAll(const std::string& path, const Bytes& data, std::string* error)
 
 bool WriteAtomic(const std::string& path, const Bytes& data, std::string* error)
 {
+    const char* bytes = data.empty() ? "" : (const char*)data.data();
     std::string temp = path + ".ic.restore.tmp";
-    if (!WriteAll(temp, data, error)) return false;
-    if (!MoveFileExA(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(temp.c_str());
-        if (error) *error = "替换存档失败";
+    UtilAtomicStatus status = Util_WriteFileAtomic(path, bytes, data.size(), ".ic.restore.tmp");
+    if (status != UTIL_ATOMIC_OK) {
+        if (error) {
+            if (status == UTIL_ATOMIC_WRITE_OPEN_FAILED) *error = "无法写入 " + temp;
+            else if (status == UTIL_ATOMIC_WRITE_FAILED) *error = "写入失败 " + temp;
+            else *error = "替换存档失败";
+        }
         return false;
     }
     return true;

@@ -1,5 +1,8 @@
+; 版本号由 CMake 生成到 build/version.iss 唯一来源是 CMakeLists.txt 的 project VERSION
+; 编译前必须先跑过 cmake 配置
+#include "..\build\version.iss"
+
 #define MyAppName "东方夜雀食堂修改器"
-#define MyAppVersion "0.6.3"
 #define MyAppPublisher "雾雨卢本伟"
 #define MyAppURL "https://github.com/lbw14514/IzakayaCheater"
 #define MyAppExeName "IzakayaCheater.exe"

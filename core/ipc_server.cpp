@@ -1,6 +1,7 @@
 #include "ipc_server.h"
 #include "game_api.h"
 #include "log.h"
+#include "core/obtain_categories.h"
 #include <windows.h>
 #include <atomic>
 #include <cstdio>
@@ -76,9 +77,11 @@ static std::string HandleCommand(const std::string& command)
         bool resolved = game ? Game_EnsureResolved(&error) : false;
         std::string detail = "obtain=0";
         if (game && resolved) {
-            const char* cats[] = {
-                "badges", "clothes", "records", "fishing", "partners", "decorations",
-                "ingredients", "foods", "beverages", "cookers", "recipes", "izakayas"
+            // 分类唯一来源 core/obtain_categories.h
+            static const char* cats[] = {
+#define IZ_OBTAIN_KEY(key, getAll, inRange, hasBool, debugImpl) #key,
+                IZ_OBTAIN_LIST(IZ_OBTAIN_KEY)
+#undef IZ_OBTAIN_KEY
             };
             detail = "obtain=";
             for (size_t i = 0; i < sizeof(cats) / sizeof(cats[0]); i++) {

@@ -6,14 +6,22 @@
 
 ```text
 main.cpp            wx 窗口 WebView2 宿主 本地服务启动
+util.cpp            exe 路径 整文件读写 原子替换 隐藏子进程 全仓库共用一份
 webview_host.cpp    WebView2 环境 控制器 尺寸同步 DPI
 web_server.cpp      本地 HTTP 服务 只监听 127.0.0.1
 save_editor.cpp     存档读写 地图 好感 Boss 全部逻辑
+core/               注入游戏的 DLL 特性名在 core/feature_keys.h
+                    obtain 分类在 core/obtain_categories.h
+resource.rc.in      资源与版本信息模板 由 CMake 生成到 build/resource.rc
+app.manifest.in     程序清单模板 由 CMake 生成到 build/app.manifest
 web/                界面 index.html style.css app.js assets
 third_party/        WebView2 头文件和加载器 minhook 源码
-installer/          Inno Setup 安装包脚本
+installer/          Inno Setup 安装包脚本 版本号取 build/version.iss
 .github/workflows/  ci.yml 编译与测试 release.yml 打包发布
 ```
+
+版本号只在 `CMakeLists.txt` 的 `project(... VERSION ...)` 写一次 `config.h` 资源版本 清单版本
+安装器版本都由 `configure_file` 生成 改版本只改这一处
 
 ## 第三方组件
 

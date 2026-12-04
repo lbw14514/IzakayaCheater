@@ -2,6 +2,10 @@
 #include <cstddef>
 #include <string>
 
+// 托管程序集名唯一来源 core 各文件都从这里取
+#define IZ_GAME_IMAGE "Assembly-CSharp.dll"
+#define IZ_UNITY_IMAGE "UnityEngine.CoreModule.dll"
+
 typedef void* (*Il2CppDomainGetFn)();
 typedef void** (*Il2CppDomainGetAssembliesFn)(void*, size_t*);
 typedef void* (*Il2CppAssemblyGetImageFn)(void*);

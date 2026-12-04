@@ -1,5 +1,6 @@
 #include "trainer_client.h"
 #include "trainer_injector.h"
+#include "util.h"
 #include <windows.h>
 #include <cstdio>
 #include <cwchar>
@@ -10,16 +11,6 @@ namespace
 HANDLE g_pipe = INVALID_HANDLE_VALUE;
 DWORD g_pid = 0;
 std::mutex g_lock;
-
-std::wstring ExeDir()
-{
-    wchar_t path[MAX_PATH] = {0};
-    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
-    if (n == 0) return L".";
-    std::wstring p(path, n);
-    size_t pos = p.find_last_of(L"\\/");
-    return pos == std::wstring::npos ? std::wstring(L".") : p.substr(0, pos);
-}
 
 void ClosePipeLocked()
 {
@@ -142,7 +133,7 @@ bool AttachLocked(std::string* error)
 
     HANDLE pipe = ConnectPipe(pid, 300);  // 先给 300 毫秒 已经注入过时管道一般立刻就能连上
     if (pipe == INVALID_HANDLE_VALUE) {
-        std::wstring dll = ExeDir() + L"\\IzakayaCheatCore.dll";
+        std::wstring dll = Util_ExeDirW() + L"\\IzakayaCheatCore.dll";
         if (GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES) {
             if (error) *error = "找不到 IzakayaCheatCore.dll 请重新构建或重新安装";
             return false;

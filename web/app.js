@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = { slot: null, boss: 0, method: 'B', busy: false, page: 'live', attachBusy: false, specialBusy: false, autoAttach: true };
 let bosses = [];
+// key 与顺序的唯一来源是 core/obtain_categories.h 这里只放本页的显示标签
 const LIVE_CATEGORIES = [
   ['badges', '徽章'],
   ['clothes', '衣服'],
@@ -16,6 +17,7 @@ const LIVE_CATEGORIES = [
   ['recipes', '食谱'],
   ['izakayas', '店面']
 ];
+// key 与顺序的唯一来源是 core/feature_keys.h 这里只放本页的显示标签与倍率初值
 const FEATURE_SWITCHES = [
   { key: 'freeze_time', label: '暂停时间' },
   { key: 'freeze_day', label: '锁白天' },

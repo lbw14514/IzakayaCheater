@@ -1,18 +1,11 @@
 #include "autostart.h"
+#include "util.h"
 #include <windows.h>
 #include <string>
 
 static const char* kTaskName = "IzakayaCheaterAutoStart";
 static const char* kMarkerKey = "Software\\IzakayaCheater";
 static const char* kMarkerValue = "AutoStart";
-
-static std::string ExePath()
-{
-    char buffer[MAX_PATH] = {0};
-    DWORD length = GetModuleFileNameA(NULL, buffer, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) return std::string();
-    return std::string(buffer, length);
-}
 
 static bool SetMarker(bool enabled)
 {
@@ -25,24 +18,11 @@ static bool SetMarker(bool enabled)
     return result == ERROR_SUCCESS;
 }
 
+// 跑一条命令并等它退出 启动失败按 -1 处理 schtasks 通常 1 秒内返回 15 秒算兜底
 static int RunHidden(const std::string& command)
 {
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    ZeroMemory(&pi, sizeof(pi));
-    std::string mutableCommand = command;
-    if (!CreateProcessA(NULL, (LPSTR)mutableCommand.c_str(), NULL, NULL, FALSE,
-                        CREATE_NO_WINDOW, NULL, NULL, &si, &pi))
-        return -1;
-    WaitForSingleObject(pi.hProcess, 15000);  // schtasks 通常 1 秒内返回 15 秒算兜底 来源 估算待测
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hProcess);
-    CloseHandle(pi.hThread);
+    DWORD code = 0;
+    if (!Util_RunProcess(NULL, command, true, &code, 15000)) return -1;
     return (int)code;
 }
 
@@ -60,7 +40,7 @@ bool AutoStart_Enabled()
 
 bool AutoStart_Set(bool enabled, std::string* error)
 {
-    std::string exe = ExePath();
+    std::string exe = Util_ExePath();
     if (exe.empty())
     {
         if (error) *error = "无法获取程序路径";
@@ -97,22 +77,7 @@ bool AutoStart_Set(bool enabled, std::string* error)
 
 bool AutoStart_StartWatcher()
 {
-    std::string exe = ExePath();
+    std::string exe = Util_ExePath();
     if (exe.empty()) return false;
-    std::string command = "\"" + exe + "\" --watch";
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_HIDE;
-    ZeroMemory(&pi, sizeof(pi));
-    BOOL ok = CreateProcessA(exe.c_str(), (LPSTR)command.c_str(), NULL, NULL, FALSE,
-                             CREATE_NO_WINDOW, NULL, NULL, &si, &pi);
-    if (ok)
-    {
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-    }
-    return ok != FALSE;
+    return Util_RunProcess(exe.c_str(), "\"" + exe + "\" --watch", true, NULL, 0);
 }

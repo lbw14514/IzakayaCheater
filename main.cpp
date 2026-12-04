@@ -9,7 +9,6 @@
 #include <wx/filename.h>
 #include <wx/iconbndl.h>
 #include <wx/image.h>
-#include <wx/stdpaths.h>
 
 #include <algorithm>
 #include <cstdio>
@@ -18,16 +17,21 @@
 #include <thread>
 #include <windows.h>
 
+#include "util.h"
+#include "core/feature_keys.h"
+
 static const int PREFERRED_PORT = 17845;  // 本地服务首选端口 被占用就往后再试 来源待核实
 static HANDLE g_uiMutex = NULL;
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
 #endif
 static const int HOTKEY_BASE = 2001;  // RegisterHotKey 的 id 起点 取应用自定义值避免和别人撞
+// 特性名唯一来源 core/feature_keys.h 暂停时间单独一条命令 排第一与 Ctrl+1 对齐
 static const char* kHotkeyFeatures[] = {
-    "freeze_time", "freeze_day", "freeze_night", "max_combo", "lock_patience",
-    "max_mood", "instant_cook", "perfect_qte", "infinite_exp", "money_multiplier",
-    "pickup_multiplier", "exp_multiplier", "move_speed_multiplier", "game_speed"
+    IZ_FEATURE_FREEZE_TIME,
+#define IZ_FEATURE_KEY(key, id, hasValue, defaultValue) #key,
+    IZ_FEATURE_LIST(IZ_FEATURE_KEY)
+#undef IZ_FEATURE_KEY
 };
 static const int kHotkeyKeys[] = {
     '1', '2', '3', '4', '5', '6', '7', '8', '9', '0',
@@ -80,12 +84,6 @@ double WindowScale(HWND hwnd)
 }
 }
 
-static wxString ExecutableDir()
-{
-    wxFileName exe(wxStandardPaths::Get().GetExecutablePath());
-    return exe.GetPath();
-}
-
 static bool FindGameProcess(DWORD* gamePid)
 {
     // 和注入器用同一份实现 免得新增可执行名时两边漏改一处
@@ -102,22 +100,9 @@ static bool TrainerProcessRunning()
 
 static bool LaunchTrainerProcess()
 {
-    std::string exe = wxStandardPaths::Get().GetExecutablePath().ToStdString();
+    std::string exe = Util_ExePath();
     if (exe.empty()) return false;
-    STARTUPINFOA si;
-    PROCESS_INFORMATION pi;
-    ZeroMemory(&si, sizeof(si));
-    si.cb = sizeof(si);
-    si.dwFlags = STARTF_USESHOWWINDOW;
-    si.wShowWindow = SW_SHOWNORMAL;
-    ZeroMemory(&pi, sizeof(pi));
-    BOOL ok = CreateProcessA(exe.c_str(), NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
-    if (ok)
-    {
-        CloseHandle(pi.hProcess);
-        CloseHandle(pi.hThread);
-    }
-    return ok != FALSE;
+    return Util_RunProcess(exe.c_str(), std::string(), false, NULL, 0);
 }
 
 static void WatcherThread()
@@ -276,7 +261,7 @@ void CheatFrame::ApplyWindowIcon()
 
     // 资源图标取不到时改用 web/assets 里的 png 多尺寸拼一个 例如用 MSVC 构建没编资源的时候
     wxImage img;
-    wxString path = ExecutableDir() + wxFileName::GetPathSeparator() + "web" + wxFileName::GetPathSeparator() +
+    wxString path = wxString(Util_ExeDirW()) + wxFileName::GetPathSeparator() + "web" + wxFileName::GetPathSeparator() +
                     "assets" + wxFileName::GetPathSeparator() + "game-icon.png";
     if (!img.LoadFile(path, wxBITMAP_TYPE_PNG)) return;
 

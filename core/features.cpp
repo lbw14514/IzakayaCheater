@@ -2,6 +2,7 @@
 #include "game_api.h"
 #include "il2cpp_api.h"
 #include "log.h"
+#include "core/feature_keys.h"
 #include "MinHook.h"
 #include <windows.h>
 #include <atomic>
@@ -14,9 +15,10 @@
 
 namespace
 {
-const char* kGameImage = "Assembly-CSharp.dll";
-const char* kUnityImage = "UnityEngine.CoreModule.dll";
+const char* kGameImage = IZ_GAME_IMAGE;
+const char* kUnityImage = IZ_UNITY_IMAGE;
 
+// 名称与顺序必须与 core/feature_keys.h 的 IZ_FEATURE_LIST 一致
 enum FeatureId
 {
     F_FREEZE_DAY = 0,
@@ -44,19 +46,9 @@ struct FeatureDef
 };
 
 const FeatureDef kFeatures[] = {
-    {"freeze_day", F_FREEZE_DAY, false, 0.0f},
-    {"freeze_night", F_FREEZE_NIGHT, false, 0.0f},
-    {"max_combo", F_MAX_COMBO, false, 0.0f},
-    {"lock_patience", F_LOCK_PATIENCE, false, 0.0f},
-    {"max_mood", F_MAX_MOOD, false, 0.0f},
-    {"instant_cook", F_INSTANT_COOK, false, 0.0f},
-    {"perfect_qte", F_PERFECT_QTE, false, 0.0f},
-    {"infinite_exp", F_INFINITE_EXP, false, 0.0f},
-    {"money_multiplier", F_MONEY_MULT, true, 2.0f},
-    {"pickup_multiplier", F_PICKUP_MULT, true, 2.0f},
-    {"exp_multiplier", F_EXP_MULT, true, 2.0f},
-    {"move_speed_multiplier", F_MOVE_SPEED, true, 2.0f},
-    {"game_speed", F_GAME_SPEED, true, 2.0f},
+#define IZ_FEATURE_ROW(key, id, hasValue, defaultValue) {#key, id, hasValue, defaultValue},
+    IZ_FEATURE_LIST(IZ_FEATURE_ROW)
+#undef IZ_FEATURE_ROW
 };
 
 std::atomic<bool> g_on[F_COUNT];

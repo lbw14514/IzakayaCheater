@@ -1,6 +1,7 @@
 #include "save_editor.h"
 #include "backup_manager.h"
 #include "json_lite.h"
+#include "util.h"
 #include <stdio.h>
 #include <string.h>
 #include <string>
@@ -82,17 +83,17 @@ static char* FindArrayEnd(char* bracket)
 static char* LoadFileForEdit(const char* path, long* outLen, bool validate = true)
 {
     *outLen = -1;
-    FILE* f = fopen(path, "rb");
-    if (!f) return NULL;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); *outLen = -2; return NULL; }
-    long len = ftell(f);
-    if (len < 0 || len > LONG_MAX - FILE_SLACK) { fclose(f); *outLen = -2; return NULL; }
-    if (fseek(f, 0, SEEK_SET) != 0) { fclose(f); *outLen = -2; return NULL; }
-    char* buf = (char*)malloc((size_t)len + FILE_SLACK);
-    if (!buf) { fclose(f); *outLen = -2; return NULL; }
-    size_t bytesRead = fread(buf, 1, (size_t)len, f);
-    fclose(f);
-    if (bytesRead != (size_t)len) { free(buf); *outLen = -2; return NULL; }
+    std::string data;
+    UtilReadStatus status = Util_ReadFileBytes(path, data);
+    if (status != UTIL_READ_OK) {
+        *outLen = status == UTIL_READ_OPEN_FAILED ? -1 : -2;
+        return NULL;
+    }
+    if (data.size() > (size_t)(LONG_MAX - FILE_SLACK)) { *outLen = -2; return NULL; }
+    char* buf = (char*)malloc(data.size() + (size_t)FILE_SLACK);
+    if (!buf) { *outLen = -2; return NULL; }
+    memcpy(buf, data.data(), data.size());
+    long len = (long)data.size();
     buf[len] = '\0';
     if (validate) {
         bool valid = false;
@@ -128,19 +129,7 @@ static int SaveEditedFile(const char* path, const char* buf, long len)
     std::string backupError;
     if (!Backup_BeforeWrite(path, buf, (size_t)len, &backupError)) return -10;
 
-    std::string temp = std::string(path) + ".ic.tmp";
-    FILE* f = fopen(temp.c_str(), "wb");
-    if (!f) return -4;
-    size_t written = fwrite(buf, 1, (size_t)len, f);
-    int closeResult = fclose(f);
-    if (written != (size_t)len || closeResult != 0) {
-        DeleteFileA(temp.c_str());
-        return -4;
-    }
-    if (!MoveFileExA(temp.c_str(), path, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileA(temp.c_str());
-        return -4;
-    }
+    if (Util_WriteFileAtomic(path, buf, (size_t)len, ".ic.tmp") != UTIL_ATOMIC_OK) return -4;
     return 0;
 }
 
@@ -730,7 +719,7 @@ static long SetBondEntryLevel(char* entry, char** entryEnd, int level)
     long shift = 0;
     char* exp = strstr(entry, BOND_EXP_KEY);
     if (exp && exp < *entryEnd) {
-        const char* value = level >= 5 ? "9999" : "0";
+        const char* value = level >= 5 ? "9999" : "0";  // 满级写满好感经验 未满级清零 见 DEVELOPER.md
         shift += OverwriteNumber(exp + strlen(BOND_EXP_KEY), value);
         *entryEnd += shift;
     }

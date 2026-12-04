@@ -4,6 +4,7 @@
 #include "special_actions.h"
 #include "log.h"
 #include "main_thread.h"
+#include "core/obtain_categories.h"
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -23,8 +24,32 @@ void* g_setTimeScale = NULL;
 std::atomic<bool> g_frozen(false);
 std::atomic<float> g_savedTimeScale(1.0f);
 
-const char* kGameImage = "Assembly-CSharp.dll";
-const char* kUnityImage = "UnityEngine.CoreModule.dll";
+const char* kGameImage = IZ_GAME_IMAGE;
+const char* kUnityImage = IZ_UNITY_IMAGE;
+
+// obtain 分类表 唯一来源 core/obtain_categories.h
+struct ObtainDef
+{
+    const char* key;
+    const char* getAll;
+    const char* inRange;
+    bool hasBool;
+    bool debugImpl;
+};
+
+const ObtainDef kObtainDefs[] = {
+#define IZ_OBTAIN_ROW(key, getAll, inRange, hasBool, debugImpl) {#key, getAll, inRange, hasBool, debugImpl},
+    IZ_OBTAIN_LIST(IZ_OBTAIN_ROW)
+#undef IZ_OBTAIN_ROW
+};
+
+const ObtainDef* FindObtain(const std::string& category)
+{
+    for (size_t i = 0; i < sizeof(kObtainDefs) / sizeof(kObtainDefs[0]); i++) {
+        if (category == kObtainDefs[i].key) return &kObtainDefs[i];
+    }
+    return NULL;
+}
 
 struct GcGuard
 {
@@ -372,58 +397,30 @@ bool Game_Obtain(const std::string& category, std::string* error)
         return false;
     }
 
-    struct DebugDef { const char* key; const char* method; };
-    static const DebugDef kDebug[] = {
-        {"badges", "GetAllBadges"},
-        {"clothes", "GetAllClothes"},
-        {"records", "GetAllRecords"},
-        {"fishing", "GetAllFishingTrophy"},
-        {"partners", "GetAllPartners"},
-        {"decorations", "GetAndUseAllDecorations"}
-    };
-
-    struct DbDef { const char* key; const char* getAll; const char* inRange; bool hasBool; };
-    static const DbDef kDb[] = {
-        {"ingredients", "GetAllIngredients", "IngredientInRange", true},
-        {"foods", "GetAllFoods", "FoodInRange", true},
-        {"beverages", "GetAllBeverages", "BeverageInRange", true},
-        {"cookers", "GetAllCookers", "CookerInRange", true},
-        {"recipes", "GetAllRecipes", "RecipeInRange", true},
-        {"izakayas", "GetAllIzakayas", "IzakayaInRange", false}
-    };
-
-    const DebugDef* debugDef = NULL;
-    const DbDef* dbDef = NULL;
-    for (size_t i = 0; i < sizeof(kDebug) / sizeof(kDebug[0]); i++) {
-        if (category == kDebug[i].key) debugDef = &kDebug[i];
-    }
-    for (size_t i = 0; i < sizeof(kDb) / sizeof(kDb[0]); i++) {
-        if (category == kDb[i].key) dbDef = &kDb[i];
-    }
-    if (!debugDef && !dbDef) {
+    const ObtainDef* def = FindObtain(category);
+    if (!def) {
         if (error) *error = "未知项目: " + category;
         return false;
     }
 
-    std::string methodName = debugDef ? debugDef->method : dbDef->getAll;
+    std::string methodName = def->getAll;
     struct State { bool done; bool ok; std::string error; State() : done(false), ok(false) {} };
     std::shared_ptr<State> state = std::make_shared<State>();
     std::string localError;
 
-    if (!MainThread_Run([state, debugDef, dbDef, methodName, category]() {
+    if (!MainThread_Run([state, def, methodName, category]() {
             if (!Il2Cpp_Load(&state->error)) return;
             Il2Cpp_Attach();
             ObtainGuard obtainGuard;
 
-
-            if (debugDef) {
-                void* mi = Il2Cpp_Method(kGameImage, "PrototypingManagers", "DaySceneDebugImpl", debugDef->method, 0);
+            if (def->debugImpl) {
+                void* mi = Il2Cpp_Method(kGameImage, "PrototypingManagers", "DaySceneDebugImpl", def->getAll, 0);
                 if (!mi) {
-                    state->error = std::string("未找到 DaySceneDebugImpl.") + debugDef->method;
+                    state->error = std::string("未找到 DaySceneDebugImpl.") + def->getAll;
                     return;
                 }
                 if (!Il2Cpp_MethodIsStatic(mi)) {
-                    state->error = std::string(debugDef->method) + " 不是静态方法";
+                    state->error = std::string(def->getAll) + " 不是静态方法";
                     return;
                 }
                 void* ptr = Il2Cpp_MethodPointer(mi);
@@ -439,14 +436,14 @@ bool Game_Obtain(const std::string& category, std::string* error)
                 return;
             }
 
-            void* getAll = Il2Cpp_Method(kGameImage, "GameData.Core.Collections", "DataBaseCore", dbDef->getAll, 0);
-            void* inRange = Il2Cpp_Method(kGameImage, "GameData.RunTime.Common", "RunTimeStorage", dbDef->inRange, dbDef->hasBool ? 2 : 1);
+            void* getAll = Il2Cpp_Method(kGameImage, "GameData.Core.Collections", "DataBaseCore", def->getAll, 0);
+            void* inRange = Il2Cpp_Method(kGameImage, "GameData.RunTime.Common", "RunTimeStorage", def->inRange, def->hasBool ? 2 : 1);
             if (!getAll || !inRange) {
-                state->error = std::string("未找到 ") + dbDef->getAll + " 或 " + dbDef->inRange;
+                state->error = std::string("未找到 ") + def->getAll + " 或 " + def->inRange;
                 return;
             }
             if (!Il2Cpp_MethodIsStatic(getAll) || !Il2Cpp_MethodIsStatic(inRange)) {
-                state->error = std::string(dbDef->getAll) + " 或 " + dbDef->inRange + " 不是静态方法";
+                state->error = std::string(def->getAll) + " 或 " + def->inRange + " 不是静态方法";
                 return;
             }
 
@@ -460,20 +457,20 @@ bool Game_Obtain(const std::string& category, std::string* error)
             GcGuard gc;
             void* ids = ((void*(*)())getAllPtr)();
             if (!ids) {
-                state->error = dbDef->getAll + std::string(" 返回空");
+                state->error = def->getAll + std::string(" 返回空");
                 return;
             }
-            if (dbDef->hasBool) {
+            if (def->hasBool) {
                 ((void(*)(void*, bool))inRangePtr)(ids, false);
             } else {
                 ((void(*)(void*))inRangePtr)(ids);
             }
 
             const char* property = NULL;
-            if (strcmp(dbDef->key, "ingredients") == 0) property = "Ingredients";
-            else if (strcmp(dbDef->key, "foods") == 0) property = "Foods";
-            else if (strcmp(dbDef->key, "beverages") == 0) property = "Beverages";
-            else if (strcmp(dbDef->key, "cookers") == 0) property = "Cookers";
+            if (strcmp(def->key, "ingredients") == 0) property = "Ingredients";
+            else if (strcmp(def->key, "foods") == 0) property = "Foods";
+            else if (strcmp(def->key, "beverages") == 0) property = "Beverages";
+            else if (strcmp(def->key, "cookers") == 0) property = "Cookers";
             if (property && !ForceCounts999(property, &state->error)) return;
 
             state->ok = true;
@@ -492,35 +489,8 @@ bool Game_Obtain(const std::string& category, std::string* error)
 
 bool Game_CheckObtain(const std::string& category, std::string* error)
 {
-    struct DebugDef { const char* key; const char* method; };
-    static const DebugDef kDebug[] = {
-        {"badges", "GetAllBadges"},
-        {"clothes", "GetAllClothes"},
-        {"records", "GetAllRecords"},
-        {"fishing", "GetAllFishingTrophy"},
-        {"partners", "GetAllPartners"},
-        {"decorations", "GetAndUseAllDecorations"}
-    };
-
-    struct DbDef { const char* key; const char* getAll; const char* inRange; bool hasBool; };
-    static const DbDef kDb[] = {
-        {"ingredients", "GetAllIngredients", "IngredientInRange", true},
-        {"foods", "GetAllFoods", "FoodInRange", true},
-        {"beverages", "GetAllBeverages", "BeverageInRange", true},
-        {"cookers", "GetAllCookers", "CookerInRange", true},
-        {"recipes", "GetAllRecipes", "RecipeInRange", true},
-        {"izakayas", "GetAllIzakayas", "IzakayaInRange", false}
-    };
-
-    const DebugDef* debugDef = NULL;
-    const DbDef* dbDef = NULL;
-    for (size_t i = 0; i < sizeof(kDebug) / sizeof(kDebug[0]); i++) {
-        if (category == kDebug[i].key) debugDef = &kDebug[i];
-    }
-    for (size_t i = 0; i < sizeof(kDb) / sizeof(kDb[0]); i++) {
-        if (category == kDb[i].key) dbDef = &kDb[i];
-    }
-    if (!debugDef && !dbDef) {
+    const ObtainDef* def = FindObtain(category);
+    if (!def) {
         if (error) *error = "未知项目: " + category;
         return false;
     }
@@ -528,18 +498,18 @@ bool Game_CheckObtain(const std::string& category, std::string* error)
     struct State { bool done; bool ok; std::string error; State() : done(false), ok(false) {} };
     std::shared_ptr<State> state = std::make_shared<State>();
     std::string localError;
-    if (!MainThread_Run([state, debugDef, dbDef]() {
+    if (!MainThread_Run([state, def]() {
             if (!Il2Cpp_Load(&state->error)) return;
             Il2Cpp_Attach();
 
-            if (debugDef) {
-                void* mi = Il2Cpp_Method(kGameImage, "PrototypingManagers", "DaySceneDebugImpl", debugDef->method, 0);
+            if (def->debugImpl) {
+                void* mi = Il2Cpp_Method(kGameImage, "PrototypingManagers", "DaySceneDebugImpl", def->getAll, 0);
                 if (!mi) {
-                    state->error = std::string("未找到 DaySceneDebugImpl.") + debugDef->method;
+                    state->error = std::string("未找到 DaySceneDebugImpl.") + def->getAll;
                     return;
                 }
                 if (!Il2Cpp_MethodIsStatic(mi)) {
-                    state->error = std::string(debugDef->method) + " 不是静态方法";
+                    state->error = std::string(def->getAll) + " 不是静态方法";
                     return;
                 }
                 state->ok = true;
@@ -547,19 +517,19 @@ bool Game_CheckObtain(const std::string& category, std::string* error)
                 return;
             }
 
-            void* getAll = Il2Cpp_Method(kGameImage, "GameData.Core.Collections", "DataBaseCore", dbDef->getAll, 0);
-            void* inRange = Il2Cpp_Method(kGameImage, "GameData.RunTime.Common", "RunTimeStorage", dbDef->inRange, dbDef->hasBool ? 2 : 1);
+            void* getAll = Il2Cpp_Method(kGameImage, "GameData.Core.Collections", "DataBaseCore", def->getAll, 0);
+            void* inRange = Il2Cpp_Method(kGameImage, "GameData.RunTime.Common", "RunTimeStorage", def->inRange, def->hasBool ? 2 : 1);
             if (!getAll || !inRange) {
-                state->error = std::string("未找到 ") + dbDef->getAll + " 或 " + dbDef->inRange;
+                state->error = std::string("未找到 ") + def->getAll + " 或 " + def->inRange;
                 return;
             }
             if (!Il2Cpp_MethodIsStatic(getAll) || !Il2Cpp_MethodIsStatic(inRange)) {
-                state->error = std::string(dbDef->getAll) + " 或 " + dbDef->inRange + " 不是静态方法";
+                state->error = std::string(def->getAll) + " 或 " + def->inRange + " 不是静态方法";
                 return;
             }
             state->ok = true;
             state->done = true;
-        }, 5000, &localError)) {
+        }, 5000, &localError)) {  // 只做方法查找 不遍历数据库 5 秒 来源 估算待测
         return false;
     }
 

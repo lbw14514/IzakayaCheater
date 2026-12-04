@@ -1,0 +1,3 @@
+; 由 CMake 从 installer/version.iss.in 生成到 build/version.iss
+; 版本号唯一来源是 CMakeLists.txt 里的 project VERSION 这里不要手改
+#define MyAppVersion "@PROJECT_VERSION@"

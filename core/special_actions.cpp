@@ -108,7 +108,7 @@ bool SafeCall(const CallSpec& spec, std::string* error)
     return false;
 }
 
-const char* kGameImage = "Assembly-CSharp.dll";
+const char* kGameImage = IZ_GAME_IMAGE;
 
 enum ArgKind
 {
